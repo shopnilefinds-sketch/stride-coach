@@ -7,7 +7,7 @@ const top=r=>r.actions[0]&&r.actions[0].act; const flat=a=>!a?[]:a.type==='multi
 const runs=r=>flat(top(r)).some(a=>a.patch&&a.patch.sessionType==='run');
 const statusCh=r=>flat(top(r)).some(a=>a.type==='range'&&a.from===T&&a.patch.status!=='call');
 // #1
-for (const m of ["I'm free for 20 minutes, can I run?","I'm off now, want to run","I'm working tonight but want to run","After a long work day I want to run"]) { const r=FE.coachReply(call(),m,T); chk('#1 call kept: '+m, !statusCh(r) && (!runs(r) || /^Not on call/.test(r.actions[0].label)), r.text.slice(0,90)); }
+for (const m of ["I'm free for 20 minutes, can I run?","I'm off now, want to run","I'm working tonight but want to run","After a long work day I want to run"]) { const r=FE.coachReply(call(),m,T); chk('#1 call kept: '+m, (r.actions[0] && /^Not on call/.test(r.actions[0].label)) || (!statusCh(r) && !runs(r)), r.text.slice(0,90)); }
 { const r=FE.coachReply(base(),"I'm off to the gym",T); chk('#1 off to the gym not day off', !flat(top(r)).some(a=>a.type==='range')); }
 // #2
 for (const m of ["I don't feel like running today","I'd rather not run today","Should I skip my run today?"]) { const r=FE.coachReply(base(),m,T); chk('#2 no run: '+m, !runs(r), JSON.stringify(top(r))); }
