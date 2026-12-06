@@ -231,8 +231,9 @@ function judgeRun(state, s, next) {
   if ((h.during || 0) >= 4 || (h.after || 0) >= 4) reasons.push('hip pain ≥4/10');
   if (m && m.pain != null && m.pain >= before + 2) reasons.push('next-morning hip worse');
   if (s.rpe != null && s.rpe >= 8) reasons.push('effort ≥8/10');
-  if (completion < 0.7) reasons.push('completed <70% of the jogging');
+  if (completion < 0.7 && !r.event) reasons.push('completed <70% of the jogging');
   if (reasons.length) return { outcome: 'regress', reasons, completion };
+  if (r.event) return r.finished ? { outcome: 'hold', reasons: ['5K completed — event run, stage unchanged'], completion: 1 } : { outcome: 'hold', reasons: ['5K not finished — no penalty'], completion };
   const q = [];
   if (completion < 1) q.push('not all jogging completed');
   if (s.run.shortened) q.push('shortened session');
@@ -528,6 +529,50 @@ function runBlock(state, ctx, stage, budget) {
   if (note5k) it.speed = note5k + ' ' + it.speed;
   return it;
 }
+// Event-day 5K at whatever stage has been reached: the stage's jogging is the core of the session,
+// the rest of the 3.1 miles is covered by brisk walking. Jogging volume never jumps beyond the stage.
+function fiveKInfo(stage) {
+  const st = STAGES[Math.min(stage, 8) - 1];
+  if (stage >= 9) return null;
+  if (st.mode === 'intervals') return { jogMin: st.reps * st.jog / 60, plan: 'Repeat ' + (st.jog / 60) + ' min jog / ' + (st.walk >= 60 ? st.walk / 60 + ' min' : st.walk + ' s') + ' brisk walk (' + st.reps + ' jogs, as in training), then brisk-walk the rest of the 3.1 mi.' };
+  return { jogMin: st.jog / 60, plan: 'Jog ' + Math.round(st.jog / 60) + ' min easy, then alternate 3 min walk / 3 min jog until 3.1 mi.' };
+}
+function fiveKBlock(state, ctx, stage) {
+  const f = fiveKInfo(stage);
+  const mod = ctx.cardioOverride && CARDIO[ctx.cardioOverride] && CARDIO[ctx.cardioOverride].run ? ctx.cardioOverride : pickCardio(state, ctx, true);
+  const totalMin = stage <= 3 ? 55 : stage <= 6 ? 50 : 45;
+  return { kind: 'intervals', mode: '5k', event: true, stage, mod, name: '5K run/walk (Stage ' + stage + ' pattern)', distanceMi: 3.1, warmupMin: 5, cooldownMin: 3, shortened: false, totalMin,
+    label: f.plan, speed: 'Start slower than you think. If you feel good after the planned jogging, add more of the same — stop adding at effort 6/10 or hip pain above 2/10. Walking the rest is a full success.' };
+}
+function goalOutlook(state, today) {
+  const ev = evalStage(state, today);
+  const daysLeft = D.diff(today, PROGRAM.race);
+  const since = Math.max(1, D.diff(PROGRAM.start, today) + 1);
+  const runs = runSessions(state).filter(s => s.date <= today);
+  const recent = runs.filter(s => D.diff(s.date, today) < 14).length;
+  let rate, basis;
+  if (since >= 14) { rate = recent / 2; basis = 'your last 2 weeks (' + recent + ' runs)'; }
+  else { const two = planTwoWeeks(state, today); rate = ((two.w1.total.run || 0) + (two.w2.total.run || 0)) / 2; basis = 'your planned schedule'; }
+  // best case: every run qualifies, calendar cap respected
+  let stage = ev.stage, q = ev.wins;
+  for (let d = D.add(today, 1); d < PROGRAM.race;) {
+    let end = D.add(D.monday(d), 6); if (end >= PROGRAM.race) end = D.add(PROGRAM.race, -1);
+    q += rate * (D.diff(d, end) + 1) / 7;
+    while (q >= 2 && stage < stageCap(end) && stage < 9) { stage++; q -= 2; }
+    d = D.add(end, 1);
+  }
+  const proj = Math.min(9, stage);
+  const pl = STAGES[proj - 1].label;
+  let verdict, level;
+  if (proj >= 9) { level = 'g'; verdict = 'On track for the full 5K attempt (continuous jogging, walk breaks allowed).'; }
+  else if (proj >= 5) { level = 'g'; verdict = 'On track to complete the 5K comfortably as a run/walk. Continuous running may not be reached by ' + D.label(PROGRAM.race) + ', and that is fine for your goal.'; }
+  else if (proj >= 3) { level = 'a'; verdict = 'You will finish the 5K, but as mostly brisk walking with short jogs. Getting to ~3 runs/week (easy post-call runs count) would move this up.'; }
+  else { level = 'a'; verdict = 'At this pace the 5K is mainly a brisk walk. Two or three short run/walks a week — even 20 minutes — is what changes this.'; }
+  return { stage: ev.stage, wins: ev.wins, daysLeft, rate, basis, projected: proj, projectedLabel: pl, level, verdict,
+    runsForFull: Math.max(0, 2 * (9 - ev.stage) - ev.wins),
+    note: 'Best case: assumes every run qualifies (effort ≤6/10, hip settled next morning) and at most one stage per program week. Bike, elliptical and strength keep you fit but don\'t move the run stage.' };
+}
+function fiveKWindow(date) { const d = D.diff(date, PROGRAM.race); return d <= 10 && d >= -21; }
 function activation(state, ctx) {
   const ids = ['glute_bridge', 'standing_abd', 'calf_raise'];
   return ids.map(id => { const ex = resolveExercise(state, id, ctx); if (!ex) return null; const it = mkItem(state, ex, ctx, 1); it.rest = 15; it.warm = true; it.load = 'Activation — easy'; return it; }).filter(Boolean);
@@ -542,9 +587,10 @@ function generate(state, type, ctx) {
   const low = ctx.energy === 'low';
   if (ctx.hip === 'red') notes.push(HIP_COPY.red);
   else if (ctx.hip === 'amber') notes.push(HIP_COPY.amber);
-  if (low) notes.push('Low-energy / post-call version: effort capped at 5/10, no load increases, no run progression.');
-
   if (ctx.location === 'hospital' && (type === 'run' || type === 'combo' || type === 'cardio')) type = 'strength';
+  const chosenRun = low && ctx.forceRun && ctx.hip === 'green' && (type === 'run' || type === 'combo');
+  if (chosenRun) notes.push('Run on a post-call / low-energy day (your call): same stage, keep it conversational (effort ≤5/10). Stop early if your legs feel heavy or your heart rate runs high — a shorter run still counts for consistency.');
+  else if (low) notes.push('Low-energy / post-call version: effort capped at 5/10, no load increases, no run progression.');
   if (type === 'run' || type === 'combo') {
     if (ctx.hip !== 'green' || (low && !ctx.forceRun)) {
       const mod = pickCardio(state, ctx, false);
@@ -555,11 +601,15 @@ function generate(state, type, ctx) {
       if (type === 'combo' && ctx.hip !== 'red' && !low) { const t = buildStrength(state, ctx, Math.max(10, budget - estMin(items))); items.push(...t.items); template = t.template; }
     } else {
       const runBudget = type === 'combo' ? Math.min(budget, 45) : budget;
-      const warmItems = budget >= 25 ? activation(state, ctx) : [];
+      let warmItems = budget >= 25 ? activation(state, ctx) : [];
+      // the activation drills are optional: drop them before cutting any jogging
+      if (warmItems.length && runBlock(state, ctx, stage, runBudget - estMin(warmItems)).shortened && !runBlock(state, ctx, stage, runBudget).shortened) warmItems = [];
       const wMin = estMin(warmItems);
-      const run = runBlock(state, ctx, stage, runBudget - wMin);
+      const fiveK = (ctx.fiveK || ctx.date === PROGRAM.race) && stage < 9 && type === 'run';
+      const run = fiveK ? fiveKBlock(state, ctx, stage) : runBlock(state, ctx, stage, runBudget - wMin);
       items.push(...warmItems, run);
-      title = 'Run/walk · Stage ' + stage;
+      title = fiveK ? '5K run/walk at your Stage ' + stage : 'Run/walk · Stage ' + stage;
+      if (fiveK && budget < 50) notes.push('A 5K run/walk takes about ' + run.totalMin + ' min — pick a day with more time if you can.');
       if (run.shortened) notes.push('Shortened to fit your time — great for consistency, but it will not count toward advancing a stage.');
       if (ev.gapNote) notes.push(ev.gapNote);
       if (type === 'combo') {
@@ -636,6 +686,9 @@ function buildStrength(state, ctx, budget, short) {
 
 /* ---------------- coach (rule-based intent engine) ---------------- */
 const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, a: 1 };
+const WD = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WANT = "(?:want|need|like|wanna|gonna|going|plan(?:ning)?|let'?s|let me|can i|could i|should i|may i|i'?ll|i will|i'?d|try|do|go for|get|fit in|squeeze|prefer|rather|switch to|change to|instead|okay to|ok to|fine to)";
+const wantRe = w => new RegExp('\\b' + WANT + "\\b[^.?!]{0,30}?\\b(?:" + w + ')\\b');
 function parseCoach(text) {
   const t = ' ' + text.toLowerCase().replace(/[’‘]/g, "'") + ' ';
   const I = {};
@@ -644,12 +697,22 @@ function parseCoach(text) {
   const mm = t.match(/(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minutes)\b/); if (mm) I.minutes = +mm[1];
   if (/\bhalf an hour\b/.test(t)) I.minutes = 30;
   if (/\b(an|one) hour\b/.test(t)) I.minutes = /hour and a half/.test(t) ? 90 : 60;
+  // which day the message is about
+  const refs = [];
+  const dre = /\b(yesterday|today|tonight|tomorrow|(?:this |next |on |last )?(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)\b/g;
+  let dm; while ((dm = dre.exec(t))) refs.push(dm[1]);
+  I.refs = refs;
+  // schedule changes
+  if (/\bnot on call\b|\bno(?:t| longer)? (?:on )?call (?:today|tonight|tomorrow|anymore)\b|\bcall (?:was |got |is |has been )?(?:cancel+ed|moved|swapped|switched|changed|covered)|\b(?:swapped|traded|gave away) my call\b|\bsomeone (?:took|covered) my call\b/.test(t)) I.callOff = true;
+  if (/\b(?:i'?m|i am|im|i'?ll be|i will be|i'?m going to be)\s+(?:actually\s+)?(?:off|free)\b|\b(?:have|got|getting)\s+(?:the\s+)?(?:day|today|tomorrow)\s+off\b/.test(t)) I.dayOff = true;
+  if (/\b(?:i'?m|i am|im|i'?ll be|i will be)\s+working\b(?! out)|\bwork day\b|\bback at work\b/.test(t)) I.workDay = true;
   const callPast = /last night|was on call|post.?call|just (got off|finished)|after (my |the |a )?call|no sleep|didn't sleep|slept/.test(t);
   const when = t.match(/\b(tonight|today|tomorrow|(?:this |next |on )?(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)\b/);
-  if (/\b(on call|call|night shift|overnight shift|working overnight)\b/.test(t) && !callPast && (when || /going on call|before (my|the) call/.test(t))) { I.precall = true; I.callWhen = when ? when[1] : 'tonight'; }
-  else if (/on call|post.?call|overnight|no sleep|didn't sleep|night shift/.test(t)) I.postcall = true;
+  if (!I.callOff && /\b(on call|call|night shift|overnight shift|working overnight)\b/.test(t) && !callPast && (when || /going on call|before (my|the) call/.test(t))) { I.precall = true; I.callWhen = when ? when[1] : 'tonight'; }
+  else if (!I.callOff && /on call|post.?call|overnight|no sleep|didn't sleep|night shift/.test(t)) I.postcall = true;
   if (/tired|exhausted|wiped|low energy|drained|fatigued/.test(t)) I.low = true;
   if (/(can't|cannot|can not|not able to|unable to|won't|no) (go to |get to |make it to )?(the )?gym|at home|from home/.test(t)) I.home = true;
+  else if (/\b(?:at|to|in|going to|hit) the gym\b|\bgym today\b/.test(t)) I.gym = true;
   if (/\b(outside|outdoors|park)\b/.test(t)) I.outdoor = true;
   if (/treadmill/.test(t) && /(occupied|taken|busy|broken|in use|not available|unavailable|full)/.test(t)) I.treadmill = true;
   if (has(/\b(hip|groin)\b/) && !/\bno (hip|groin) (pain|issues?|problems?)|hip (is |feels )?(fine|good|great|ok|okay)\b/.test(t)) {
@@ -671,57 +734,120 @@ function parseCoach(text) {
   if (/missed|skipped|didn't (work ?out|train|go|exercise|run)|fell off|been (busy|slacking)/.test(t)) {
     I.missed = true; const d = t.match(/(?:missed|skipped)\s+(?:my\s+)?(?:last\s+)?(\d+|one|two|three|four|five|a)\s/); if (d) I.missedN = NUMW[d[1]] || +d[1];
   }
+  // logging something already done (past tense)
+  const past = t.match(/\bi (?:just |already |also )?(ran|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|\b(?:i |already )(?:just )?(?:did|finished|completed|had) (?:a |my |some |an |the )?(?:(\d{1,3}) ?(?:-| )?min(?:ute)?s? (?:of )?)?(run|jog|workout|strength|weights|lift|bike|cycling|spin|cardio|elliptical|walk|mobility|stretch(?:ing)?|session)\b/);
+  if (past && !I.missed) {
+    const w = past[1] || past[3];
+    I.logPast = /ran|jog|run/.test(w) ? 'run' : /bik|cycl|rode|spin/.test(w) ? 'bike' : /ellip/.test(w) ? 'elliptical' : /walk/.test(w) ? 'walk' : /lift|strength|weight/.test(w) ? 'strength' : /stretch|mobil/.test(w) ? 'mobility' : /cardio/.test(w) ? 'bike' : /swam/.test(w) ? 'cardio' : 'strength';
+  }
+  // session requests
+  if (/(?:can't|cannot|can not|won't|don't want to|not able to|unable to|shouldn't|no)\s+(?:go for a |do a |do my |do any |)(?:run|jog|running|jogging)\b/.test(t)) I.noRun = true;
+  if (!I.logPast) {
+    if (/\b(?:do|run|try|attempt|go for) (?:my |the |a )?5k\b|\b5k (?:today|tomorrow|this weekend|on )|\brace (?:today|tomorrow)\b/.test(t)) I.want = 'fivek';
+    else if (!I.noRun && (wantRe('run|jog|running|jogging|run/walk').test(t) || /^\s*(run|jog|running)\b/.test(t))) I.want = 'run';
+    else if (wantRe('strength|lift|lifting|weights|weight training|resistance training|upper body|lower body').test(t)) I.want = 'strength';
+    else if (wantRe('bike|biking|cycle|cycling|spin|elliptical|cardio|swim').test(t) || (I.noRun && !I.treadmill)) { I.want = 'cardio'; I.mod = /ellip/.test(t) ? 'elliptical' : /bike|cycl|spin/.test(t) ? 'bike' : null; }
+    else if (wantRe('walk|walking').test(t)) { I.want = 'cardio'; I.mod = 'walk'; }
+    else if (wantRe('stretch|stretching|mobility|yoga').test(t)) I.want = 'mobility';
+  }
   if (/what should i do|today'?s workout|what('s| is) (on )?(for )?today|plan for today|what.*today/.test(t)) I.today = true;
-  if (/progress|on track|\b5k\b|\bready\b|how am i doing/.test(t)) I.progress = true;
-  if (/rest day|day off|skip today|take (today|the day) off/.test(t)) I.rest = true;
+  if (I.want !== 'fivek' && /progress|on track|\b5k\b|\bready\b|how am i doing/.test(t)) I.progress = true;
+  if (/rest day|skip today|take (today|the day|tomorrow) off|need (a )?rest\b|just rest/.test(t)) I.rest = true;
   if (/tomorrow/.test(t)) I.tomorrow = true;
   return I;
 }
 function callDate(w, today) {
   if (!w || w === 'tonight' || w === 'today') return today;
   if (w === 'tomorrow') return D.add(today, 1);
-  const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const k = names.findIndex(n => w.replace(/^(this|next|on) /, '').startsWith(n));
+  if (w === 'yesterday') return D.add(today, -1);
+  const k = WD.findIndex(n => w.replace(/^(this|next|on|last) /, '').startsWith(n));
   if (k < 0) return today;
   let d = (k - D.dow(today) + 7) % 7; if (/^next /.test(w) && d === 0) d = 7;
   return D.add(today, d);
 }
+function pastDate(w, today) {
+  if (!w || w === 'today' || w === 'tonight') return today;
+  if (w === 'yesterday') return D.add(today, -1);
+  const k = WD.findIndex(n => w.replace(/^(this|next|on|last) /, '').startsWith(n));
+  if (k < 0) return today;
+  let d = (D.dow(today) - k + 7) % 7; if (d === 0 && /^last /.test(w)) d = 7;
+  return D.add(today, -d);
+}
+function ctxOf(state, date) {
+  const info = dayInfo(state, date), tm = (state.todayMode || {})[date] || {};
+  let hip = hipStatus(state, date).level; if (tm.hip && hip === 'green') hip = 'amber';
+  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, info, tm };
+}
+function previewDay(state, date, today) {
+  const c = ctxOf(state, date), tm = c.tm;
+  const p = planTwoWeeks(state, today || date).plan[date];
+  let type = tm.sessionType || (tm.rest ? 'rest' : p ? p.type : 'rest');
+  if (type === 'done') type = 'mobility'; if (type === 'past') type = 'rest';
+  if (c.minutes < 10 && !tm.sessionType && !tm.minutes) type = 'rest';
+  return generate(state, type, Object.assign({}, c, { minutes: c.minutes >= 10 ? c.minutes : 30 }));
+}
+const KIND = { run: 'run/walk', strength: 'strength', cardio: 'easy cardio', mobility: 'mobility', rest: 'rest', combo: 'run + strength', done: 'done' };
 function coachReply(state, text, today) {
   const I = parseCoach(text);
   const out = []; const actions = [];
   const hip = hipStatus(state, today);
   const two = planTwoWeeks(state, today);
   const todayPlan = two.plan[today] || { type: 'rest' };
-  const info = dayInfo(state, today);
-  const date = I.tomorrow && !I.precall ? D.add(today, 1) : today;
-  let any = false;
+  const futureRef = I.refs.filter(r => r !== 'yesterday' && !/^last /.test(r))[0];
+  const date = (I.want || I.callOff || I.dayOff || I.workDay) && futureRef ? callDate(futureRef, today) : (I.tomorrow && !I.precall ? D.add(today, 1) : today);
+  const dl = date === today ? 'today' : D.label(date);
+  let any = false, showPlan = false;
   const tm = {};
+  const primary = []; // actions bundled into the main Apply button
+  const sim = JSON.parse(JSON.stringify(state)); sim.days = sim.days || {}; sim.todayMode = sim.todayMode || {};
+
+  // 1) schedule changes said in passing ("my call was cancelled", "I'm off tomorrow")
+  if (I.callOff || I.dayOff || I.workDay) {
+    any = true; showPlan = true;
+    const cur = dayInfo(state, date);
+    const pat = (state.pattern || DEFAULT_PATTERN)[D.dow(date)] || {};
+    const status = I.dayOff ? 'off' : 'work';
+    const minutes = I.minutes || (status === 'off' ? Math.max(60, pat.status === 'off' ? pat.minutes : 60) : (pat.status === 'work' ? pat.minutes : 45));
+    const location = cur.location === 'hospital' || !cur.location ? 'gym' : cur.location;
+    const patch = { status, minutes, location };
+    sim.days[date] = Object.assign({}, sim.days[date] || {}, patch);
+    primary.push({ type: 'range', from: date, days: 1, patch });
+    out.push((I.callOff ? 'Call is off — ' : '') + (date === today ? (I.callOff ? 'today' : 'Today') : D.label(date)) + ' is now a ' + (status === 'off' ? 'day off' : 'work day') + ' with ' + minutes + ' min available' + (cur.status === 'call' && D.add(date, 1) ? ', and ' + D.label(D.add(date, 1)) + ' is no longer a post-call day' : '') + '. The week re-balances around it.');
+  }
+  // 2) "was on call last night" when the schedule doesn't know about it
+  if (I.postcall && dayInfo(state, today).status !== 'postcall' && !I.callOff) {
+    actions.push({ label: 'Also mark yesterday as a call day', act: { type: 'range', from: D.add(today, -1), days: 1, patch: { status: 'call', minutes: 15, location: 'hospital' } } });
+  }
   if (I.precall) {
     any = true;
     const cd = callDate(I.callWhen, today);
     const ci = dayInfo(state, cd);
     const mins = I.minutes || 15;
-    // preview the rebalanced plan
-    const sim = JSON.parse(JSON.stringify(state)); sim.days = sim.days || {}; sim.days[cd] = Object.assign({}, sim.days[cd] || {}, { status: 'call', minutes: mins, location: ci.location });
-    const p2 = planTwoWeeks(sim, today).plan;
-    const prev = [0, 1, 2, 3, 4].map(k => D.add(cd, k - 1)).filter(d => d >= today && p2[d]).map(d => D.label(d) + ': ' + ({ run: 'run/walk', strength: 'strength', cardio: 'easy cardio', mobility: 'mobility', rest: 'rest', combo: 'run + strength', done: 'done' }[p2[d].type] || p2[d].type) + (d === cd ? ' (call)' : p2[d].info.status === 'postcall' ? ' (post-call)' : '')).join(' · ');
-    out.push('Call on ' + (cd === today ? 'tonight' : D.label(cd)) + '. You\'re in the hospital, so no running or cardio — just an optional ' + mins + '-min bodyweight strength circuit (or rest), and the next day becomes a post-call recovery day automatically. Runs move to better-rested days.\n\nNew plan if you apply: ' + prev);
+    const s2 = JSON.parse(JSON.stringify(state)); s2.days = s2.days || {}; s2.days[cd] = Object.assign({}, s2.days[cd] || {}, { status: 'call', minutes: mins, location: ci.location });
+    const p2 = planTwoWeeks(s2, today).plan;
+    const prev = [0, 1, 2, 3, 4].map(k => D.add(cd, k - 1)).filter(d => d >= today && p2[d]).map(d => D.label(d) + ': ' + (KIND[p2[d].type] || p2[d].type) + (d === cd ? ' (call)' : p2[d].info.status === 'postcall' ? ' (post-call)' : '')).join(' · ');
+    out.push('Call on ' + (cd === today ? 'tonight' : D.label(cd)) + '. You\'re in the hospital, so no running or cardio — just an optional ' + mins + '-min bodyweight strength circuit (or rest), and the next day becomes a post-call recovery day automatically. If you feel fine post-call, you can still choose an easy run that day. Runs move to better-rested days.\n\nNew plan if you apply: ' + prev);
     actions.push({ label: 'Mark ' + (cd === today ? 'today' : D.label(cd)) + ' as a call day', act: { type: 'range', from: cd, days: 1, patch: { status: 'call', minutes: mins, location: ci.location } } });
   }
   if (I.postcall || I.low) {
     any = true;
     tm.energy = 'low';
     if (I.minutes) tm.minutes = I.minutes;
-    out.push((I.postcall ? 'Post-call is a recovery day first. ' : 'Low energy noted. ') + 'Sleep loss raises perceived effort and blunts strength and heart-rate response, so today is capped at an easy effort with no progression.' + (I.minutes ? ' I\'ll fit it into ' + I.minutes + ' minutes.' : ''));
-    if (todayPlan.type === 'run' || todayPlan.type === 'combo') out.push('Your planned run moves to a better-rested day; the week rebalances automatically.');
-  } else if (I.minutes && !I.travel) { any = true; tm.minutes = I.minutes; out.push('Got it — ' + I.minutes + ' minutes. I\'ll trim to the highest-value pieces' + (I.minutes < 25 ? '; a shortened run keeps the habit but won\'t count toward advancing a stage.' : '.')); }
+    if (I.want === 'run' || I.want === 'fivek') out.push((I.postcall ? 'Post-call' : 'Low energy') + ' noted. A run is still reasonable if you feel up to it — sleep loss mainly raises how hard it feels, so the rule is effort, not pace.');
+    else {
+      out.push((I.postcall ? 'Post-call is a recovery day first. ' : 'Low energy noted. ') + 'Sleep loss raises perceived effort and blunts strength and heart-rate response, so today is capped at an easy effort with no load increases.' + (I.minutes ? ' I\'ll fit it into ' + I.minutes + ' minutes.' : ''));
+      if (!I.want && (todayPlan.type === 'run' || todayPlan.type === 'combo')) out.push('Your planned run moves to a better-rested day. If you\'d rather run anyway, tell me “I want to run today”.');
+      else if (!I.want) out.push('Want to run anyway? Say “I want to run today” — an easy post-call run/walk is fine if you feel up to it.');
+    }
+  } else if (I.minutes && !I.travel && !(I.callOff || I.dayOff || I.workDay) && !I.logPast) { any = true; tm.minutes = I.minutes; out.push('Got it — ' + I.minutes + ' minutes. I\'ll trim to the highest-value pieces' + (I.minutes < 25 ? '; a shortened run keeps the habit but won\'t count toward advancing a stage.' : '.')); }
   if (I.home) { any = true; tm.location = 'home'; out.push('Switching to your home equipment. Machines are replaced with band, dumbbell or bodyweight options that keep the same training goal.'); }
   if (I.outdoor && !I.home) { any = true; tm.location = 'outdoor'; out.push('Outdoor version: run/walk on a flat route; strength uses bodyweight.'); }
+  if (I.gym && !I.outdoor && dayInfo(sim, date).location !== 'gym') { any = true; tm.location = 'gym'; out.push('Gym it is — machines and treadmill back in.'); }
   if (I.treadmill) {
     any = true;
     out.push('Treadmill taken. Best option: run the same intervals outdoors (or an indoor track) — that keeps progression credit. If neither works, do 25–30 min on the bike or elliptical as aerobic work; it counts as cardio, not as a run, because cycling doesn\'t load bones and tendons the way running does.');
-    actions.push({ label: 'Swap to outdoor run', act: { type: 'todayMode', date, patch: { cardioOverride: 'outdoor' } } });
-    actions.push({ label: 'Do bike/elliptical instead', act: { type: 'todayMode', date, patch: { sessionType: 'cardio' } } });
+    actions.push({ label: 'Swap to outdoor run', act: { type: 'todayMode', date, patch: { cardioOverride: 'outdoor', sessionType: 'run', forceRun: true } } });
+    actions.push({ label: 'Do bike/elliptical instead', act: { type: 'todayMode', date, patch: { sessionType: 'cardio', forceRun: null } } });
   }
   if (I.hip) {
     any = true;
@@ -736,14 +862,49 @@ function coachReply(state, text, today) {
       tm.hip = true;
     }
   }
-  if (I.more) {
-    any = true;
-    if (hip.level !== 'green') out.push('I\'d hold off: your hip status is ' + hip.level + '. Feeling good is a reason to keep today clean, not to add load.');
-    else {
-      const lastRpe = completed(state).slice(-1)[0];
-      out.push('Fine to add a little: +1 set on up to three exercises and 10 extra easy minutes. I won\'t add jogging volume beyond your stage — cardiovascular fitness improves faster than tendons, bone and the hip adapt, which is where returning runners usually get hurt.' + (lastRpe && lastRpe.rpe >= 8 ? ' Note: your last session was logged at ' + lastRpe.rpe + '/10, so keep the extra genuinely easy.' : ''));
-      tm.extra = true;
+  // 3) explicit session request
+  if (I.want) {
+    any = true; showPlan = true;
+    const ci = dayInfo(sim, date);
+    const hipLvl = tm.hip ? (hip.level === 'red' ? 'red' : 'amber') : hipStatus(state, date).level;
+    const ranDay = d => completed(state).some(s => s.date === d && (s.type === 'run' || s.type === 'combo'));
+    if (I.want === 'run' || I.want === 'fivek') {
+      if (ci.status === 'call') {
+        out.push((date === today ? 'Today' : D.label(date)) + ' is marked as a call day (in the hospital), so there\'s no run slot. If the call changed, apply below and I\'ll put the run in.');
+        actions.unshift({ label: 'Not on call — run ' + dl, act: { type: 'multi', acts: [{ type: 'range', from: date, days: 1, patch: { status: 'work', minutes: I.minutes || 45, location: 'gym' } }, { type: 'todayMode', date, patch: { sessionType: 'run', forceRun: true, fiveK: I.want === 'fivek' ? true : null, rest: null } }] } });
+        showPlan = false;
+      } else if (hipLvl !== 'green') {
+        out.push('I\'m not putting a run in ' + dl + ': hip status is ' + hipLvl + (hip.why ? ' (' + hip.why + ')' : '') + '. With FAI, impact is the first thing to drop while symptoms settle; low-impact cardio keeps the aerobic work going. Runs come back once the hip is back near baseline.');
+        tm.sessionType = 'cardio'; tm.forceRun = null;
+      } else if (ranDay(date) && I.want === 'run') {
+        out.push('You already logged a run ' + dl + '. One run a day is plenty at this stage — optional mobility instead.');
+        tm.sessionType = 'mobility';
+      } else {
+        tm.sessionType = 'run'; tm.forceRun = true; tm.rest = null;
+        if (I.want === 'fivek') tm.fiveK = true;
+        const ev = evalStage(state, date);
+        const lines = [];
+        if (I.want === 'fivek') lines.push(ev.stage >= 9 ? 'Your 5K attempt is set.' : 'Your 5K is set as a run/walk at your current stage (' + ev.stage + '): your normal jogging, the rest of the 3.1 mi brisk walking. Jogging volume stays at your stage, so this is safe at any point.' + (fiveKWindow(date) ? '' : ' It\'s earlier than the planned final week, so treat it as a dress rehearsal — it won\'t change your stage.'));
+        else lines.push('Yes — run ' + dl + ' at your current stage (' + STAGES[ev.stage - 1].label + ').');
+        if (ci.status === 'postcall' || tm.energy === 'low') lines.push('On a post-call day keep it conversational (effort ≤5/10) and stop early if your legs feel heavy — a shorter run still counts for consistency.');
+        if (ranDay(D.add(date, -1))) lines.push('You ran yesterday. Back-to-back run days raise injury risk at this stage — go ahead only if your legs and hip feel fresh; otherwise the bike is the better call today.');
+        lines.push('The rest of the week re-balances so runs stay spaced out.');
+        out.push(lines.join(' '));
+      }
+    } else {
+      tm.sessionType = I.want; tm.forceRun = null; tm.fiveK = null; tm.rest = null;
+      if (I.want === 'cardio' && I.mod) tm.cardioOverride = I.mod;
+      out.push(({ strength: 'Strength ' + dl + ' it is.', cardio: (I.mod ? ({ bike: 'Bike', elliptical: 'Elliptical', walk: 'Brisk walk' }[I.mod]) : 'Easy cardio') + ' ' + dl + ' — good aerobic work. For the 5K, remember it counts as cardio, not as a run; your run stage moves only with run/walks.', mobility: 'Mobility ' + dl + ' — a good recovery choice.' })[I.want] + ' The week re-balances around it.');
     }
+  }
+  // 4) logging something already done
+  if (I.logPast) {
+    any = true;
+    const pd = pastDate(I.refs.filter(r => r === 'yesterday' || r === 'today' || /^(last |on )?(sun|mon|tue|wed|thu|fri|sat)/.test(r))[0], today);
+    const type = I.logPast === 'run' ? 'run' : I.logPast === 'strength' ? 'strength' : I.logPast === 'mobility' ? 'mobility' : 'cardio';
+    const mod = ['bike', 'elliptical', 'walk'].includes(I.logPast) ? I.logPast : null;
+    out.push('Let\'s log it: ' + KIND[type] + (mod ? ' (' + mod + ')' : '') + ' on ' + (pd === today ? 'today' : D.label(pd)) + (I.minutes ? ', ' + I.minutes + ' min' : '') + '. Tap below — it opens prefilled so you can confirm ' + (type === 'run' ? 'how much you jogged, effort and hip (that decides whether it counts toward the next stage).' : 'the details and effort.'));
+    actions.unshift({ label: 'Log it', act: { type: 'logPast', date: pd, kind: type, mod, minutes: I.minutes || null } });
   }
   if (I.travel) {
     any = true;
@@ -757,22 +918,29 @@ function coachReply(state, text, today) {
     const ev = evalStage(state, today);
     out.push('No penalty and no make-up sessions. The plan already redistributed what\'s left of this week without stacking runs on back-to-back days' + (two.w1.dropped.length ? ' (dropped this week: ' + two.w1.dropped.join(', ') + ' — better than cramming)' : '') + '. ' + (ev.gapNote || ('You stay at run stage ' + ev.stage + '. A step back happens only after a 10-day running gap.')));
   }
-  if (I.rest) { any = true; tm.rest = true; out.push('Rest day it is. The remaining sessions shift to your other available days.'); }
-  if (Object.keys(tm).length) actions.unshift({ label: 'Apply to ' + (date === today ? 'today' : D.label(date)), act: { type: 'todayMode', date, patch: tm } });
+  if (I.rest && !I.want) { any = true; tm.rest = true; tm.sessionType = null; out.push('Rest day it is. The remaining sessions shift to your other available days.'); }
+  if (I.more) {
+    any = true;
+    if (hip.level !== 'green') out.push('I\'d hold off: your hip status is ' + hip.level + '. Feeling good is a reason to keep today clean, not to add load.');
+    else {
+      const lastRpe = completed(state).slice(-1)[0];
+      out.push('Fine to add a little: +1 set on up to three exercises and 10 extra easy minutes. I won\'t add jogging volume beyond your stage — cardiovascular fitness improves faster than tendons, bone and the hip adapt, which is where returning runners usually get hurt.' + (lastRpe && lastRpe.rpe >= 8 ? ' Note: your last session was logged at ' + lastRpe.rpe + '/10, so keep the extra genuinely easy.' : ''));
+      tm.extra = true;
+    }
+  }
+  if (Object.keys(tm).length) { primary.push({ type: 'todayMode', date, patch: tm }); sim.todayMode[date] = Object.assign({}, sim.todayMode[date] || {}, tm); for (const k of Object.keys(sim.todayMode[date])) if (sim.todayMode[date][k] == null) delete sim.todayMode[date][k]; }
+  if (primary.length) actions.unshift({ label: 'Apply to ' + dl, act: primary.length === 1 ? primary[0] : { type: 'multi', acts: primary } });
   if (I.progress) {
     any = true;
-    const r = readiness(state, today);
-    const days = D.diff(today, PROGRAM.race);
-    const need = 9 - r.ev.stage;
-    const weeksLeft = Math.max(0, Math.ceil(days / 7));
-    out.push('Program week ' + programWeek(today) + ' of 9, run stage ' + r.ev.stage + ' of 9 (' + STAGES[r.ev.stage - 1].label + '), ' + days + ' days to your 5K target. ' + need + ' stage' + (need === 1 ? '' : 's') + ' left over ~' + weeksLeft + ' weeks — ' + (need <= weeksLeft ? 'on track if recovery keeps up.' : 'tight; the date may need to flex, or the 5K becomes a run/walk.') + ' Next-stage checklist: ' + r.items.map(i => (i.ok ? '✓ ' : '○ ') + i.label).join('; ') + '.');
+    const r = readiness(state, today), g = goalOutlook(state, today);
+    out.push('Program week ' + programWeek(today) + ' of 9, run stage ' + g.stage + ' of 9 (' + STAGES[g.stage - 1].label + '), ' + g.daysLeft + ' days to your 5K. At ~' + (Math.round(g.rate * 10) / 10) + ' runs/week (based on ' + g.basis + '), best case you reach stage ' + g.projected + ' (' + g.projectedLabel + ') by race day. ' + g.verdict + '\n\nNext-stage checklist: ' + r.items.map(i => (i.ok ? '✓ ' : '○ ') + i.label).join('; ') + '.');
   }
-  if (I.today || !any) {
-    const ctx = { date, location: tm.location || info.location, minutes: tm.minutes != null ? tm.minutes : info.minutes, energy: tm.energy || 'normal', hip: tm.hip ? (hip.level === 'red' ? 'red' : 'amber') : hip.level, extra: tm.extra };
-    const type = tm.rest ? 'rest' : (todayPlan.type === 'done' ? 'mobility' : todayPlan.type === 'past' ? 'rest' : todayPlan.type);
-    const w = generate(state, type, ctx);
-    if (I.today || any) out.push('Today: ' + w.title + ' (~' + w.est + ' min). ' + w.items.filter(i => !i.warm).slice(0, 6).map(i => i.name).join(' · ') + (todayPlan.type === 'done' ? ' — you already trained today; this is optional.' : ''));
-    else out.push('I can adjust today\'s plan, your schedule and your progression. Try: “On call last night, 20 minutes”, “Can\'t get to the gym”, “Treadmill is taken”, “Hip is sore 3/10”, “I feel good”, “Traveling 3 days”, “Missed two workouts”, “Am I on track?”');
+  if (I.today || !any || showPlan) {
+    const w = previewDay(sim, date, today);
+    const tp = (planTwoWeeks(sim, today).plan[date] || {}).type;
+    if (I.today || any) out.push((date === today ? 'Today' : D.label(date)) + ': ' + w.title + ' (~' + w.est + ' min). ' + w.items.filter(i => !i.warm).slice(0, 6).map(i => i.kind === 'intervals' ? i.label : i.name).join(' · ') + (tp === 'done' && !(sim.todayMode[date] || {}).sessionType ? ' — you already trained today; this is optional.' : ''));
+    else out.push('I can change today\'s session, your schedule and your logs. Try: “I want to run today”, “My call was cancelled, I\'m off”, “On call last night, 20 minutes”, “I\'d rather bike”, “I ran 25 minutes yesterday”, “Can\'t get to the gym”, “Hip is sore 3/10”, “Traveling 3 days”, “Am I on track for the 5K?”');
+    if ((I.today || any) && !I.want && w.type !== 'run' && dayInfo(sim, date).status === 'postcall' && hipStatus(state, date).level === 'green' && !tm.hip) out.push('Feeling up to a run? An easy post-call run/walk is fine — tell me “I want to run today” or pick it under Alternatives on Today.');
   }
   return { text: out.join('\n\n'), actions, intents: I };
 }
@@ -805,6 +973,7 @@ function seedState() {
 
 const API = { seedState, D, PROGRAM, STAGES, L, byId, CARDIO, MOBILITY, AVOID, PAT_NAME, TEMPLATES, DEFAULT_PATTERN, HIP_COPY,
   programWeek, stageCap, equipFor, sessionsList, completed, lastPerformance, loadSuggestion, hipEntries, hipBaseline, hipStatus,
-  evalStage, judgeRun, readiness, dayInfo, planWeek, planTwoWeeks, generate, alternatives, estMin, parseCoach, coachReply, countsOf, sessionKind };
+  evalStage, judgeRun, readiness, dayInfo, planWeek, planTwoWeeks, generate, alternatives, estMin, parseCoach, coachReply, countsOf, sessionKind,
+  goalOutlook, fiveKWindow, fiveKInfo, ctxOf, previewDay };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.FE = API;
 })(typeof window !== 'undefined' ? window : globalThis);

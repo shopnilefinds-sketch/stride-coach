@@ -12,7 +12,7 @@ async def main():
         pg = await ctx.new_page()
         pg.on('console', lambda m: errs.append(m.text) if m.type=='error' else None)
         pg.on('pageerror', lambda e: errs.append(str(e)))
-        await pg.goto(BASE); await pg.wait_for_timeout(400)
+        await pg.goto(BASE); await pg.evaluate("localStorage.setItem('fakeToday','2026-12-01')"); await pg.reload(); await pg.wait_for_timeout(400)
         await pg.screenshot(path='shots/01_today_day1.png', full_page=True)
         txt = await pg.inner_text('main'); ok('Day 1 shown as done today', 'Done today' in txt and 'Day 1' in txt)
         # move to Dec 2

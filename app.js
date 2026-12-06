@@ -96,7 +96,7 @@ function cleanTodayModes() { const t = today(); for (const k of Object.keys(S.to
 function ctxFor(date) {
   const info = FE.dayInfo(S, date), tm = S.todayMode[date] || {}, hipG = FE.hipStatus(S, date);
   let hip = hipG.level; if (tm.hip && hip === 'green') hip = 'amber';
-  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, info, tm, hipG };
+  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, info, tm, hipG };
 }
 function plannedType(date) {
   // intent of the day ignoring a "limited time" choice, so limited time compresses rather than replaces the session
@@ -207,10 +207,12 @@ function planCard(d, isToday) {
 function altList(d, cur) {
   const c = ctxFor(d), seen = new Set([cur.title]);
   let h = '';
-  for (const ty of ['run', 'strength', 'cardio', 'mobility', 'rest']) {
-    const w = FE.generate(S, ty, Object.assign({}, c, { minutes: c.minutes >= 10 ? c.minutes : 30 }));
+  const types = ['run', 'strength', 'cardio', 'mobility', 'rest'];
+  if (FE.fiveKWindow(d) && FE.evalStage(S, d).stage < 9) types.unshift('fivek');
+  for (const ty of types) {
+    const w = FE.generate(S, ty === 'fivek' ? 'run' : ty, Object.assign({}, c, { minutes: c.minutes >= 10 ? c.minutes : 30, forceRun: ty === 'run' || ty === 'fivek', fiveK: ty === 'fivek' }));
     if (seen.has(w.title)) continue; seen.add(w.title);
-    const why = ty === 'run' && w.type !== 'run' ? 'Run not advisable today — this is the safe version. ' : ty === 'cardio' ? 'Aerobic base; doesn\'t count as a run. ' : ty === 'rest' ? 'Full recovery. ' : '';
+    const why = (ty === 'run' || ty === 'fivek') && w.type !== 'run' ? 'Run not advisable today (hip or call) — this is the safe version. ' : ty === 'fivek' ? 'Your 5K at your current stage: planned jogging, the rest brisk walking. ' : ty === 'run' && c.energy === 'low' ? 'Your call on a post-call / low-energy day: easy, conversational. ' : ty === 'run' ? 'Moves your 5K stage forward. ' : ty === 'cardio' ? 'Aerobic base; doesn\'t count as a run. ' : ty === 'rest' ? 'Full recovery. ' : '';
     h += '<button class="opt" data-act="type" data-d="' + d + '" data-v="' + ty + '"><span class="sp"><b>' + esc(w.title) + (w.est ? ' · ~' + w.est + ' min' : '') + '</b><small>' + esc(why + (w.items.filter(i => !i.warm).map(i => i.name).slice(0, 4).join(' · ') || 'No workout')) + '</small></span>›</button>';
   }
   return h + '<p class="small muted">Picking an alternative re-balances the rest of the week, so runs and strength stay spaced out.</p>';
@@ -269,7 +271,8 @@ function vWorkout() {
   } else {
     const el = s.elapsedMs + (s.paused ? 0 : Date.now() - s.resumedAt);
     h += '<div class="card lane"><div class="row"><div class="sp"><p class="eyebrow">' + esc(s.title) + '</p><div class="big" id="elapsed">' + fmtT(el) + '</div></div><button class="btn sm" data-act="pause">' + (s.paused ? 'Resume' : 'Pause') + '</button></div>' +
-      '<div class="lbl">Hip right now (before)</div>' + scale('hipBefore', s.hip.before, true) + '</div>';
+      '<div class="lbl">Hip right now (before)</div>' + scale('hipBefore', s.hip.before, true) +
+      '<button class="btn ghost" style="width:100%;margin-top:12px" data-act="quickAll">✓ Did it all as planned — finish</button><p class="small muted" style="margin:6px 0 0">One tap marks every set and interval done; then rate effort and hip. Change anything first if it differed.</p></div>';
   }
   if ((s.hip.before != null && s.hip.before >= 6) || (s.hip.during != null && s.hip.during >= 6)) h += '<p class="note bad"><b>Stop running and loaded lower-body work now.</b> Hip pain ≥6/10 is outside symptom-guided training. Finish with upper body/core only, or end the session. If this persists or recurs, arrange an orthopedic/sports-medicine assessment.</p>';
   else if ((s.hip.before != null && s.hip.before >= 3) || (s.hip.during != null && s.hip.during >= 3)) h += '<p class="note warn">Hip above 2/10: skip or replace anything that pinches (Replace offers hip-friendly options) and keep running easy or swap it for the bike/elliptical.</p>';
@@ -294,7 +297,7 @@ function itemCard(s, it, i, editing) {
       h += '<div class="set"><span class="n">' + (j + 1) + '</span>' + (it.secs ? stepper(i, j, 'secs', st.secs, 'sec', 5) : stepper(i, j, 'reps', st.reps, 'reps', 1)) + stepper(i, j, 'weight', st.weight, 'lb', 5) +
         '<button class="chk" data-act="setDone" data-i="' + i + '" data-j="' + j + '" ' + pressed(st.done) + ' aria-label="set done">✓</button></div>';
     });
-    h += '<div class="acts">' + (!it.skipped ? '<button class="btn sm" data-act="addSet" data-i="' + i + '">+ Set</button>' : '') + '<button class="btn sm" data-act="replace" data-i="' + i + '">Replace</button><button class="btn sm" data-act="skip" data-i="' + i + '">' + (it.skipped ? 'Unskip' : 'Skip') + '</button>' +
+    h += '<div class="acts">' + (!it.skipped && !it.sets.every(x => x.done) ? '<button class="btn sm" data-act="allSets" data-i="' + i + '">✓ All sets</button>' : '') + (!it.skipped ? '<button class="btn sm" data-act="addSet" data-i="' + i + '">+ Set</button>' : '') + '<button class="btn sm" data-act="replace" data-i="' + i + '">Replace</button><button class="btn sm" data-act="skip" data-i="' + i + '">' + (it.skipped ? 'Unskip' : 'Skip') + '</button>' +
       '<a class="btn sm" style="display:grid;place-items:center;text-decoration:none;color:inherit" href="' + esc(it.demo || '#') + '" target="_blank" rel="noopener">Demo ↗</a><button class="btn sm" data-act="info" data-i="' + i + '">How to</button></div>';
   } else if (it.kind === 'intervals') {
     const L = it.log;
@@ -396,6 +399,8 @@ function vProgress() {
   let h = '<div class="card lane"><div class="row"><div class="sp"><p class="eyebrow">5K target · ' + D.label(FE.PROGRAM.race, { year: 'numeric' }) + '</p><div class="big">' + Math.max(0, days) + '<span class="small muted" style="font-weight:500;letter-spacing:0"> days</span></div></div>' + hipPill(r.hip) + '</div>' +
     '<div class="stat" style="margin-top:14px"><div><b>' + FE.programWeek(t) + '/9</b><span>program week</span></div><div><b>' + r.ev.stage + '/9</b><span>run stage</span></div><div><b>' + list.length + '</b><span>workouts</span></div></div>' +
     '<p class="small" style="margin:12px 0 0"><b>Current:</b> ' + esc(st.label) + '</p></div>';
+  const g = FE.goalOutlook(S, t);
+  h += '<div class="card"><div class="row"><h3 class="sp">5K outlook</h3><span class="pill ' + g.level + '"><span class="dot"></span>' + (g.level === 'g' ? 'On track' : 'Needs more runs') + '</span></div><p class="small" style="margin:0">At ~' + (Math.round(g.rate * 10) / 10) + ' runs/week (based on ' + esc(g.basis) + '), best case by ' + D.label(FE.PROGRAM.race) + ': <b>stage ' + g.projected + '</b> — ' + esc(g.projectedLabel) + '.</p><p class="small" style="margin:8px 0 0">' + esc(g.verdict) + '</p><p class="small muted" style="margin:8px 0 0">' + esc(g.note) + ' On race day the app sets up your 5K at whatever stage you have reached.</p></div>';
   // readiness
   h += '<div class="card"><h3>Ready for the next stage?</h3>' + r.items.map(i => '<div class="check"><i class="' + (i.ok ? 'y' : '') + '">' + (i.ok ? '✓' : '') + '</i><span>' + esc(i.label) + '</span></div>').join('') +
     (r.ev.gapNote ? '<p class="note">' + esc(r.ev.gapNote) + '</p>' : '') + '<details class="more"><summary>How this is decided</summary><p class="small muted">' + esc(r.rule) + '</p>' +
@@ -443,12 +448,12 @@ function sessMin(s) {
 /* coach */
 function vCoach() {
   let h = '';
-  if (!S.coach.length) h += '<div class="msg co">I know your schedule, history, stage and hip status. Tell me what changed and I\'ll propose an adjustment — nothing changes until you tap Apply.</div>';
+  if (!S.coach.length) h += '<div class="msg co">I know your schedule, history, stage and hip status. Tell me in plain words what you want or what changed — “I want to run today”, “my call got cancelled”, “I biked 30 min yesterday” — and I\'ll propose the change. Nothing changes until you tap Apply.</div>';
   for (const [k, m] of S.coach.entries()) {
     h += '<div class="msg ' + (m.role === 'me' ? 'me' : 'co') + '">' + esc(m.text) + '</div>';
     if (m.actions && m.actions.length && !m.resolved) h += '<div class="acts" style="margin:-2px 0 10px">' + m.actions.map((a, j) => '<button class="btn sm' + (j === 0 ? ' pri' : '') + '" style="width:auto" data-act="capply" data-k="' + k + '" data-j="' + j + '">' + esc(a.label) + '</button>').join('') + '<button class="btn sm ghost" data-act="cdismiss" data-k="' + k + '">Not now</button></div>';
   }
-  const Q = ['What should I do today?', 'I was on call last night and only have 20 minutes', 'I cannot go to the gym today', 'The treadmill is occupied', 'My hip is uncomfortable today', 'I feel good and want to do a little more', 'I am traveling for three days', 'I missed my last two workouts', 'Am I progressing toward my 5K?'];
+  const Q = ['What should I do today?', 'I want to run today', 'My call was cancelled, I am off today', 'I ran 25 minutes yesterday', 'I would rather bike today', 'I was on call last night and only have 20 minutes', 'I cannot go to the gym today', 'The treadmill is occupied', 'My hip is uncomfortable today', 'I feel good and want to do a little more', 'I am traveling for three days', 'I missed my last two workouts', 'Am I progressing toward my 5K?'];
   h += '<div class="chips" style="margin-top:12px">' + Q.map(q => '<button class="chip" data-act="cq" data-v="' + esc(q) + '">' + esc(q) + '</button>').join('') + '</div>';
   h += '<form class="composer" data-form="coach"><input id="cin" placeholder="Tell your coach…" autocomplete="off" enterkeyhint="send"><button aria-label="Send">↑</button></form><div id="coachEnd"></div>';
   return h;
@@ -462,7 +467,9 @@ function askCoach(text) {
   save(); render();
 }
 function applyAction(a) {
-  if (a.type === 'todayMode') { S.todayMode[a.date] = Object.assign({}, S.todayMode[a.date] || {}, a.patch); }
+  if (a.type === 'multi') { a.acts.forEach(applyAction); return; }
+  if (a.type === 'logPast') { createPast(a.date, a.kind, null, a.mod, a.minutes); return; }
+  if (a.type === 'todayMode') { const m = S.todayMode[a.date] = Object.assign({}, S.todayMode[a.date] || {}, a.patch); for (const k of Object.keys(m)) if (m[k] == null) delete m[k]; if (!Object.keys(m).length) delete S.todayMode[a.date]; }
   else if (a.type === 'range') { for (let k = 0; k < a.days; k++) { const d = D.add(a.from, k); S.days[d] = Object.assign({}, FE.dayInfo(S, d), S.days[d] || {}, a.patch); delete S.days[d].auto; } }
   else if (a.type === 'check') { S.checks[a.date] = Object.assign({ at: now() }, S.checks[a.date] || {}, a.patch); }
 }
@@ -567,6 +574,23 @@ function toLog(it) {
   else x.done = false;
   return x;
 }
+function markAllDone(items) {
+  for (const i of items) {
+    if (i.skipped) continue;
+    if (i.kind === 'ex') i.sets.forEach(x => x.done = true);
+    else if (i.kind === 'intervals') { if (i.mode === 'intervals') i.log.repsDone = i.reps; else if (i.mode === 'continuous') i.log.jogDoneMin = i.jogMin; else i.log.finished = true; i.done = true; }
+    else i.done = true;
+  }
+}
+function createPast(date, type, location, mod, minutes) {
+  const c = ctxFor(date), loc = location || (c.location === 'hospital' ? 'home' : c.location);
+  const w = FE.generate(S, type, Object.assign({}, c, { location: loc, minutes: type === 'run' ? 90 : (minutes || 45), energy: 'normal', hip: 'green', forceRun: type === 'run', cardioOverride: mod || undefined, extra: false }));
+  const ns = { id: 's' + uid8(), date, type: w.type, planned: w.planned, template: w.template, title: w.title, status: 'completed', startedAt: now(), elapsedMs: 0, durationMin: minutes || null, hip: { before: null, during: null, after: null, flags: [] }, rpe: null, ctx: { location: loc, hip: 'green' }, items: w.items.filter(i => !i.warm).map(toLog), notes: '', updatedAt: now() };
+  markAllDone(ns.items);
+  if (minutes) { const cd = ns.items.find(i => i.kind === 'cardio'); if (cd) { cd.log.minutes = minutes; cd.minutes = minutes; ns.items = ns.items.filter(i => i.kind !== 'mob'); } }
+  S.sessions[ns.id] = ns; ui.editId = ns.id;
+  return ns;
+}
 function startSession() {
   const t = today(), w = workoutFor(t), c = ctxFor(t);
   const s = { id: 's' + uid8(), date: t, type: w.type, planned: w.planned, template: w.template, title: w.title, status: 'active', startedAt: now(), resumedAt: Date.now(), elapsedMs: 0, paused: false,
@@ -581,7 +605,7 @@ function finalize(s) {
   let hasRun = false;
   if (iv) {
     const L = iv.log; hasRun = (L.repsDone || 0) > 0 || (L.jogDoneMin || 0) > 0 || L.finished;
-    s.run = { stage: iv.stage, mode: iv.mode, repsPlanned: iv.mode === 'intervals' ? iv.reps : null, repsFull: iv.repsFull || null, repsDone: L.repsDone || 0, jogSec: iv.jog || null, jogPlannedMin: iv.mode === 'continuous' ? iv.jogMin : null, jogDoneMin: +L.jogDoneMin || 0, finished: !!L.finished, shortened: !!iv.shortened, mod: iv.mod, jogSpeed: L.jogSpeed, walkSpeed: L.walkSpeed, distance: L.distance, avgHR: L.avgHR };
+    s.run = { stage: iv.stage, mode: iv.mode, repsPlanned: iv.mode === 'intervals' ? iv.reps : null, repsFull: iv.repsFull || null, repsDone: L.repsDone || 0, jogSec: iv.jog || null, jogPlannedMin: iv.mode === 'continuous' ? iv.jogMin : null, jogDoneMin: +L.jogDoneMin || 0, finished: !!L.finished, event: !!iv.event, shortened: !!iv.shortened, mod: iv.mod, jogSpeed: L.jogSpeed, walkSpeed: L.walkSpeed, distance: L.distance, avgHR: L.avgHR };
     if (!hasRun) delete s.run;
   } else delete s.run;
   s.type = hasRun && strDone >= 3 ? 'combo' : hasRun ? 'run' : strDone >= 3 ? 'strength' : cardioDone ? 'cardio' : strDone ? 'strength' : 'mobility';
@@ -617,7 +641,7 @@ document.addEventListener('click', e => {
     case 'pickType': openSheet({ kind: 'preview', d: t }); break;
     case 'preview': openSheet({ kind: 'preview', d: b.dataset.d }); break;
     case 'editAvail': openSheet({ kind: 'day', d: b.dataset.d }); break;
-    case 'type': tmSet({ sessionType: b.dataset.v || null, rest: b.dataset.v === 'rest' ? true : null }); if (dd === t && !(ui.sheet && ui.sheet.kind === 'preview')) { closeSheet(); location.hash = 'today'; } else { toast((dd === t ? 'Today' : D.label(dd)) + ': ' + (TYPE_NAME[b.dataset.v] || 'plan')); window.scrollTo(0, 0); const sc = document.querySelector('.sheet'); if (sc) sc.scrollTop = 0; } break;
+    case 'type': tmSet({ sessionType: b.dataset.v === 'fivek' ? 'run' : (b.dataset.v || null), rest: b.dataset.v === 'rest' ? true : null, forceRun: b.dataset.v === 'run' || b.dataset.v === 'fivek' ? true : null, fiveK: b.dataset.v === 'fivek' ? true : null }); if (dd === t && !(ui.sheet && ui.sheet.kind === 'preview')) { closeSheet(); location.hash = 'today'; } else { toast((dd === t ? 'Today' : D.label(dd)) + ': ' + (TYPE_NAME[b.dataset.v] || 'plan')); window.scrollTo(0, 0); const sc = document.querySelector('.sheet'); if (sc) sc.scrollTop = 0; } break;
     case 'start': if (active()) { location.hash = 'workout'; return; } startSession(); break;
     case 'scale': {
       const k = b.dataset.k, v = +b.dataset.v;
@@ -657,6 +681,8 @@ document.addEventListener('click', e => {
       if (st.done && !ui.editId && it.rest) { ui.rest = { end: Date.now() + it.rest * 1000 }; }
       render(); break;
     }
+    case 'allSets': { const it = s.items[+b.dataset.i]; it.sets.forEach(x => x.done = true); touch(s); save(); if (!ui.editId && it.rest) ui.rest = { end: Date.now() + it.rest * 1000 }; render(); break; }
+    case 'quickAll': { markAllDone(s.items); if (!s.paused) { s.elapsedMs += Date.now() - s.resumedAt; s.resumedAt = Date.now(); } touch(s); save(); render(); openSheet({ kind: 'finish', f: { rpe: null, energy: null, hipAfter: null, flags: [], dur: Math.max(1, Math.round(s.elapsedMs / 60e3)), notes: '' } }); break; }
     case 'addSet': { const it = s.items[+b.dataset.i], l = it.sets[it.sets.length - 1] || {}; it.sets.push({ reps: l.reps ?? it.reps, secs: l.secs ?? it.secs, weight: l.weight ?? null, done: false }); touch(s); save(); render(); break; }
     case 'skip': { const it = s.items[+b.dataset.i]; it.skipped = !it.skipped; touch(s); save(); render(); break; }
     case 'itemDone': { const it = s.items[+b.dataset.i]; it.done = !it.done; touch(s); save(); render(); break; }
@@ -710,10 +736,7 @@ document.addEventListener('click', e => {
     case 'pv': ui.sheet.v[b.dataset.k] = b.dataset.v; renderSheet(); break;
     case 'pastCreate': {
       const v = ui.sheet.v; v.date = $('#pDate').value || t;
-      const w = FE.generate(S, v.type, Object.assign({}, ctxFor(v.date), { location: v.location, minutes: 45, energy: 'normal' }));
-      const ns = { id: 's' + uid8(), date: v.date, type: w.type, planned: w.planned, template: w.template, title: w.title, status: 'completed', startedAt: now(), elapsedMs: 0, hip: { before: null, during: null, after: null, flags: [] }, rpe: null, ctx: { location: v.location, hip: 'green' }, items: w.items.map(toLog), notes: '', updatedAt: now() };
-      ns.items.forEach(i => { if (i.sets) i.sets.forEach(x => x.done = true); if (i.kind !== 'ex') i.done = true; });
-      S.sessions[ns.id] = ns; ui.editId = ns.id; save(); closeSheet(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break;
+      createPast(v.date, v.type, v.location); save(); closeSheet(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break;
     }
     case 'setStage': openSheet({ kind: 'stage' }); break;
     case 'stagePick': S.stageOverrides = (S.stageOverrides || []).filter(o => o.date !== t).concat({ date: t, stage: +b.dataset.v }); save(); closeSheet(); render(); break;
@@ -726,7 +749,7 @@ document.addEventListener('click', e => {
     case 'pasteImport': importText($('#pasteData').value); break;
     case 'resetAll': openSheet({ kind: 'confirm', title: 'Reset everything?', body: 'All workouts, schedule and settings on this device' + (cloud ? ' and in your synced copy' : '') + ' return to the starting state. Export a backup first if unsure.', yes: 'Reset', run: () => { const keepCoreAt = now(); S = FE.seedState(); S.coreAt = keepCoreAt; migrate(); for (const id of Object.keys(pushedSessionIds())) if (!S.sessions[id]) S.sessions[id] = { id, date: pushedSessionIds()[id], deleted: true, updatedAt: now() }; lastCore = ''; } }); break;
     case 'cq': askCoach(b.dataset.v); break;
-    case 'capply': { const m = S.coach[+b.dataset.k], ac = m.actions[+b.dataset.j]; applyAction(ac.act); m.resolved = true; S.coach.push({ role: 'co', text: 'Done — ' + ac.label.toLowerCase() + '. Today and Schedule are updated.', at: now() }); save(); render(); break; }
+    case 'capply': { const m = S.coach[+b.dataset.k], ac = m.actions[+b.dataset.j]; applyAction(ac.act); m.resolved = true; if (ac.act.type === 'logPast') { S.coach.push({ role: 'co', text: 'Opened it for you — check the details, then Save.', at: now() }); save(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break; } S.coach.push({ role: 'co', text: 'Done — ' + ac.label.toLowerCase() + '. Today and Schedule are updated.', at: now() }); save(); render(); break; }
     case 'cdismiss': S.coach[+b.dataset.k].resolved = true; save(); render(); break;
     case 'close': closeSheet(); render(); break;
   }

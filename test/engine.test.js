@@ -178,4 +178,43 @@ t('call day = hospital: bodyweight strength/mobility/rest only, no cardio', () =
   }
   console.log('      call-day circuit:', FE.generate(s, 'strength', { date: '2026-12-02', location: 'hospital', minutes: 15, hip: 'green' }).items.map(i => i.name).join(' | '));
 });
+// ---- v2 flexibility ----
+const SC = (() => { const s = clone(S0); s.days['2026-12-04'] = { status: 'call', minutes: 15, location: 'hospital' }; return s; })();
+t('v2: post-call run on request is a full, unshortened stage run', () => {
+  const c = FE.ctxOf(SC, '2026-12-05'); assert.equal(c.info.status, 'postcall');
+  const w = FE.generate(SC, 'run', Object.assign({}, c, { forceRun: true }));
+  const iv = w.items.find(i => i.kind === 'intervals'); assert.ok(iv && !iv.shortened, 'full run'); assert.equal(iv.reps, 8);
+  const d = FE.generate(SC, 'run', c); assert.ok(!d.items.some(i => i.kind === 'intervals'), 'default still defers');
+});
+t('v2: coach understands run requests in many phrasings', () => {
+  for (const m of ['I need to run today', 'I was post call, I want to run today', 'can I go for a run?', 'run today please', "I'd like to jog today", 'Let me do a run/walk']) {
+    const r = FE.coachReply(SC, m, '2026-12-05'); assert.equal(r.intents.want, 'run', m); assert.ok(r.actions[0].act.patch.forceRun, m);
+  }
+  assert.notEqual(FE.coachReply(SC, 'my hip hurt after my last run', '2026-12-05').intents.want, 'run');
+  assert.equal(FE.coachReply(SC, "I can't run today", '2026-12-05').intents.want, 'cardio');
+});
+t('v2: hip caution blocks a requested run', () => {
+  const s = clone(SC); s.checks['2026-12-05'] = { pain: 5, flags: [] };
+  const r = FE.coachReply(s, 'I want to run today', '2026-12-05'); assert.ok(/not putting a run in/.test(r.text), r.text); assert.equal(r.actions[0].act.patch.sessionType, 'cardio');
+});
+t('v2: schedule changes in plain words', () => {
+  const s = clone(S0); s.days['2026-12-08'] = { status: 'call', minutes: 15, location: 'hospital' };
+  const r = FE.coachReply(s, 'my call got cancelled, I am off', '2026-12-08'); assert.equal(r.actions[0].act.patch.status, 'off');
+  const r2 = FE.coachReply(S0, "I'm off tomorrow", '2026-12-08'); assert.equal(r2.actions[0].act.from, '2026-12-09');
+  const r3 = FE.coachReply(S0, 'I want to run on Thursday', '2026-12-08'); assert.equal(r3.actions[0].act.date, '2026-12-10');
+});
+t('v2: natural-language logging', () => {
+  const r = FE.coachReply(S0, 'I ran 25 minutes yesterday', '2026-12-08'); assert.deepEqual([r.actions[0].act.type, r.actions[0].act.kind, r.actions[0].act.date, r.actions[0].act.minutes], ['logPast', 'run', '2026-12-07', 25]);
+  const r2 = FE.coachReply(S0, 'I did a 30 min bike on Saturday', '2026-12-08'); assert.equal(r2.actions[0].act.mod, 'bike'); assert.equal(r2.actions[0].act.date, '2026-12-05');
+});
+t('v2: 5K is available at any stage and never jumps jogging volume', () => {
+  const w = FE.generate(S0, 'run', { date: '2027-01-31', minutes: 60, location: 'gym' });
+  assert.ok(/5K run\/walk/.test(w.title)); const iv = w.items.find(i => i.mode === '5k'); assert.ok(iv.event); assert.ok(/8 jogs/.test(iv.label), iv.label);
+  const s = add(S0, Object.assign(runS('2027-01-31', 1), { run: { stage: 1, mode: '5k', event: true, finished: false } }));
+  const ev = FE.evalStage(s, '2027-02-01'); assert.equal(ev.log.slice(-1)[0].outcome, 'hold', 'unfinished event 5K does not regress');
+});
+t('v2: goal outlook is computed and explained', () => {
+  const g = FE.goalOutlook(S0, '2026-12-06'); assert.ok(g.projected >= 1 && g.projected <= 9); assert.ok(/Best case/.test(g.note));
+  const few = FE.goalOutlook(add(S0, runS('2026-12-16', 1)), '2026-12-28'); assert.ok(few.projected <= 3, 'one run in 2 weeks projects low: ' + few.projected); assert.equal(few.level, 'a');
+});
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
