@@ -509,7 +509,7 @@ function runBlock(state, ctx, stage, budget) {
   let it, note5k = '';
   if (stage === 9) {
     const recent = runSessions(state).some(s => s.run.mode === '5k' && D.diff(s.date, ctx.date) < 7 && D.diff(s.date, ctx.date) >= 0);
-    if (recent || (budget && budget < 45)) { note5k = recent ? 'One 5K attempt per week — today is an easy stage-8 run.' : 'Not enough time for the 5K attempt — easy stage-8 run instead.'; stage = 8; st = STAGES[7]; }
+    if (ctx.date !== PROGRAM.race && !ctx.fiveK && (recent || (budget && budget < 45))) { note5k = recent ? 'One 5K attempt per week — today is an easy stage-8 run.' : 'Not enough time for the 5K attempt — easy stage-8 run instead.'; stage = 8; st = STAGES[7]; }
   }
   if (budget && budget < 20) { warm = 3; cool = 2; }
   if (st.mode === 'intervals') {
@@ -608,7 +608,7 @@ function generate(state, type, ctx) {
       const fiveK = (ctx.fiveK || ctx.date === PROGRAM.race) && stage < 9 && type === 'run';
       const run = fiveK ? fiveKBlock(state, ctx, stage) : runBlock(state, ctx, stage, runBudget - wMin);
       items.push(...warmItems, run);
-      title = fiveK ? '5K run/walk at your Stage ' + stage : 'Run/walk · Stage ' + stage;
+      title = fiveK ? '5K run/walk at your Stage ' + stage : (run.mode === '5k' ? '5K attempt' : 'Run/walk · Stage ' + run.stage);
       if (fiveK && budget < 50) notes.push('A 5K run/walk takes about ' + run.totalMin + ' min — pick a day with more time if you can.');
       if (run.shortened) notes.push('Shortened to fit your time — great for consistency, but it will not count toward advancing a stage.');
       if (ev.gapNote) notes.push(ev.gapNote);
@@ -694,7 +694,7 @@ function parseCoach(text) {
   const I = {};
   const has = re => { const m = t.match(re); if (!m) return false; const pre = t.slice(Math.max(0, m.index - 14), m.index); return !/(\bnot|\bno|\bnever|n't|\bwithout)\s+(\w+\s+)?$/.test(pre); };
   const hm = t.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/); if (hm) I.minutes = Math.round(+hm[1] * 60);
-  const mm = t.match(/(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minutes)\b/); if (mm) I.minutes = +mm[1];
+  const mm = t.match(/(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minutes)\b/); if (mm) I.minutes = hm && mm.index > hm.index ? I.minutes + +mm[1] : +mm[1];
   if (/\bhalf an hour\b/.test(t)) I.minutes = 30;
   if (/\b(an|one) hour\b/.test(t)) I.minutes = /hour and a half/.test(t) ? 90 : 60;
   // which day the message is about
@@ -703,9 +703,12 @@ function parseCoach(text) {
   let dm; while ((dm = dre.exec(t))) refs.push(dm[1]);
   I.refs = refs;
   // schedule changes
-  if (/\bnot on call\b|\bno(?:t| longer)? (?:on )?call (?:today|tonight|tomorrow|anymore)\b|\bcall (?:was |got |is |has been )?(?:cancel+ed|moved|swapped|switched|changed|covered)|\b(?:swapped|traded|gave away) my call\b|\bsomeone (?:took|covered) my call\b/.test(t)) I.callOff = true;
-  if (/\b(?:i'?m|i am|im|i'?ll be|i will be|i'?m going to be)\s+(?:actually\s+)?(?:off|free)\b|\b(?:have|got|getting)\s+(?:the\s+)?(?:day|today|tomorrow)\s+off\b/.test(t)) I.dayOff = true;
-  if (/\b(?:i'?m|i am|im|i'?ll be|i will be)\s+working\b(?! out)|\bwork day\b|\bback at work\b/.test(t)) I.workDay = true;
+  if (!/\bcall (?:was |got |is |has been )?(?:moved|switched|swapped|changed) to\b/.test(t) && /\bnot on call\b|\bno(?:t| longer)? (?:on )?call (?:today|tonight|tomorrow|anymore)\b|\bcall (?:was |got |is |has been )?(?:cancel+ed|moved|swapped|switched|changed|covered)|\b(?:swapped|traded|gave away) my call\b|\bsomeone (?:took|covered) my call\b/.test(t)) I.callOff = true;
+  const mv = t.match(/\bcall (?:was |got |is |has been )?(?:moved|switched|swapped|changed) to ((?:this |next |on )?(?:tonight|today|tomorrow|(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?))\b/);
+  if (mv) { I.callMoved = mv[1]; I.callOff = false; }
+  if (/\b(?:i'?m|i am|im|i'?ll be|i will be)\s+(?:actually\s+)?off\s+(?:today|tomorrow|this|on|all day|sun|mon|tue|wed|thu|fri|sat)|\b(?:have|got|getting|it'?s|it is|my)\s+(?:a\s+|the\s+)?(?:day|today|tomorrow)\s+off\b|\b(?:i'?m |i am |im )?not working (?:today|tomorrow|on|this|sun|mon|tue|wed|thu|fri|sat)/.test(t)) I.dayOff = true;
+  if (I.callOff && /\b(?:i'?m|i am|im)\s+(?:now\s+)?(?:off|free)\b(?! to)/.test(t)) I.dayOff = true;
+  if (/\b(?:i'?m|i am|im|i'?ll be|i will be)\s+(?:back\s+)?(?:at work|working)\s+(?:today|tomorrow|on|this|sun|mon|tue|wed|thu|fri|sat|days?)\b/.test(t) && !I.dayOff) I.workDay = true;
   const callPast = /last night|was on call|post.?call|just (got off|finished)|after (my |the |a )?call|no sleep|didn't sleep|slept/.test(t);
   const when = t.match(/\b(tonight|today|tomorrow|(?:this |next |on )?(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)\b/);
   if (!I.callOff && /\b(on call|call|night shift|overnight shift|working overnight)\b/.test(t) && !callPast && (when || /going on call|before (my|the) call/.test(t))) { I.precall = true; I.callWhen = when ? when[1] : 'tonight'; }
@@ -715,7 +718,10 @@ function parseCoach(text) {
   else if (/\b(?:at|to|in|going to|hit) the gym\b|\bgym today\b/.test(t)) I.gym = true;
   if (/\b(outside|outdoors|park)\b/.test(t)) I.outdoor = true;
   if (/treadmill/.test(t) && /(occupied|taken|busy|broken|in use|not available|unavailable|full)/.test(t)) I.treadmill = true;
-  if (has(/\b(hip|groin)\b/) && !/\bno (hip|groin) (pain|issues?|problems?)|hip (is |feels )?(fine|good|great|ok|okay)\b/.test(t)) {
+  const hipNum = (t.match(/(\d{1,2})\s*(?:\/|out of)\s*10/) || [])[1];
+  const hipOk = /\bno (hip|groin) (pain|issues?|problems?)|hip (is |feels |pain is )?(fine|good|great|ok|okay|better|gone)\b|hip (doesn'?t|does not|didn'?t) hurt/.test(t) || (hipNum != null && +hipNum <= 2 && !/sharp|catch|lock|limp/.test(t));
+  if (/\b(hip|groin)\b/.test(t) && hipOk && hipNum != null) I.hipOkPain = +hipNum;
+  if (has(/\b(hip|groin)\b/) && !hipOk) {
     I.hip = true;
     const p = t.match(/(\d{1,2})\s*(?:\/|out of)\s*10/); if (p) I.hipPain = +p[1];
     I.flags = [];
@@ -730,27 +736,32 @@ function parseCoach(text) {
     I.travel = true;
     const d = t.match(/(\d+|one|two|three|four|five|six|seven|a)\s*(?:-|\s)?\s*(day|days|night|nights|week)\b/);
     if (d) { const n = NUMW[d[1]] || +d[1]; I.travelDays = /week/.test(d[2]) ? 7 * n : n; }
+    if (/\bnext week\b/.test(t)) I.travelNextWeek = true;
   }
   if (/missed|skipped|didn't (work ?out|train|go|exercise|run)|fell off|been (busy|slacking)/.test(t)) {
     I.missed = true; const d = t.match(/(?:missed|skipped)\s+(?:my\s+)?(?:last\s+)?(\d+|one|two|three|four|five|a)\s/); if (d) I.missedN = NUMW[d[1]] || +d[1];
   }
   // logging something already done (past tense)
-  const past = t.match(/\bi (?:just |already |also )?(ran|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|\b(?:i |already )(?:just )?(?:did|finished|completed|had) (?:a |my |some |an |the )?(?:(\d{1,3}) ?(?:-| )?min(?:ute)?s? (?:of )?)?(run|jog|workout|strength|weights|lift|bike|cycling|spin|cardio|elliptical|walk|mobility|stretch(?:ing)?|session)\b/);
+  const past = /\bhad (?:a |my )?\w+ planned\b/.test(t) ? null : t.match(/\bi (?:just |already |also )?(ran(?! (?:out|late|into|over|behind|around|errands|short))|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|\b(?:i |already )(?:just )?(?:did|finished|completed|had) (?:a |my |some |an |the )?(?:(\d{1,3}) ?(?:-| )?min(?:ute)?s? (?:of )?)?(run|jog|workout|strength|weights|lift|bike|cycling|spin|cardio|elliptical|walk|mobility|stretch(?:ing)?|session)\b/);
   if (past && !I.missed) {
     const w = past[1] || past[3];
     I.logPast = /ran|jog|run/.test(w) ? 'run' : /bik|cycl|rode|spin/.test(w) ? 'bike' : /ellip/.test(w) ? 'elliptical' : /walk/.test(w) ? 'walk' : /lift|strength|weight/.test(w) ? 'strength' : /stretch|mobil/.test(w) ? 'mobility' : /cardio/.test(w) ? 'bike' : /swam/.test(w) ? 'cardio' : 'strength';
   }
   // session requests
-  if (/(?:can't|cannot|can not|won't|don't want to|not able to|unable to|shouldn't|no)\s+(?:go for a |do a |do my |do any |)(?:run|jog|running|jogging)\b/.test(t)) I.noRun = true;
-  if (!I.logPast) {
+  if (/(?:can't|cannot|can not|won't|don't want to|do not want to|don't feel like|do not feel like|not in the mood (?:to|for)|rather not|not going to|not gonna|not able to|unable to|shouldn't|no)\s+(?:go for a |do a |do my |do any |a |)(?:run|jog|running|jogging)\b|\bskip (?:my |the |today'?s |this )?run\b/.test(t)) I.noRun = true;
+  const tw = t.replace(/\binstead of (?:a |my |the |going for a )?\w+/g, ' ');
+  const wantRe2 = w => ({ test: () => wantRe(w).test(tw) });
+  {
     if (/\b(?:do|run|try|attempt|go for) (?:my |the |a )?5k\b|\b5k (?:today|tomorrow|this weekend|on )|\brace (?:today|tomorrow)\b/.test(t)) I.want = 'fivek';
-    else if (!I.noRun && (wantRe('run|jog|running|jogging|run/walk').test(t) || /^\s*(run|jog|running)\b/.test(t))) I.want = 'run';
-    else if (wantRe('strength|lift|lifting|weights|weight training|resistance training|upper body|lower body').test(t)) I.want = 'strength';
-    else if (wantRe('bike|biking|cycle|cycling|spin|elliptical|cardio|swim').test(t) || (I.noRun && !I.treadmill)) { I.want = 'cardio'; I.mod = /ellip/.test(t) ? 'elliptical' : /bike|cycl|spin/.test(t) ? 'bike' : null; }
-    else if (wantRe('walk|walking').test(t)) { I.want = 'cardio'; I.mod = 'walk'; }
-    else if (wantRe('stretch|stretching|mobility|yoga').test(t)) I.want = 'mobility';
+    else if (!I.noRun && (wantRe2('run|jog|running|jogging|run/walk').test() || /^\s*(run|jog|running)\b/.test(t))) I.want = 'run';
+    else if (wantRe2('strength|lift|lifting|weights|weight training|resistance training|upper body|lower body').test()) I.want = 'strength';
+    else if (wantRe2('bike|biking|cycle|cycling|spin|elliptical|cardio|swim').test() || (I.noRun && !I.treadmill)) { I.want = 'cardio'; I.mod = /ellip/.test(tw) ? 'elliptical' : /bike|cycl|spin/.test(tw) ? 'bike' : null; }
+    else if (wantRe2('walk|walking').test()) { I.want = 'cardio'; I.mod = 'walk'; }
+    else if (wantRe2('stretch|stretching|mobility|yoga').test()) I.want = 'mobility';
   }
   if (/what should i do|today'?s workout|what('s| is) (on )?(for )?today|plan for today|what.*today/.test(t)) I.today = true;
+  // a request after "and/but/so" beats a past-tense aside ("I walked to the gym and want to run")
+  if (I.want && I.logPast) { if (/\b(?:and|but|so|now)\b[^.?!]*\b(?:want|need|like|can i|could i|let me|wanna|gonna|i'?ll)\b/.test(t)) delete I.logPast; else delete I.want; }
   if (I.want !== 'fivek' && /progress|on track|\b5k\b|\bready\b|how am i doing/.test(t)) I.progress = true;
   if (/rest day|skip today|take (today|the day|tomorrow) off|need (a )?rest\b|just rest/.test(t)) I.rest = true;
   if (/tomorrow/.test(t)) I.tomorrow = true;
@@ -793,8 +804,9 @@ function coachReply(state, text, today) {
   const hip = hipStatus(state, today);
   const two = planTwoWeeks(state, today);
   const todayPlan = two.plan[today] || { type: 'rest' };
-  const futureRef = I.refs.filter(r => r !== 'yesterday' && !/^last /.test(r))[0];
-  const date = (I.want || I.callOff || I.dayOff || I.workDay) && futureRef ? callDate(futureRef, today) : (I.tomorrow && !I.precall ? D.add(today, 1) : today);
+  const futureRef = I.refs.filter(r => r !== 'yesterday' && !/^last /.test(r) && !(I.precall && r === I.callWhen) && r !== I.callMoved)[0];
+  const date = (I.want || I.callOff || I.dayOff || I.workDay) && futureRef ? callDate(futureRef, today) : (I.tomorrow && !I.precall && !I.callMoved ? D.add(today, 1) : today);
+  const precallDate = I.precall ? callDate(I.callWhen, today) : null;
   const dl = date === today ? 'today' : D.label(date);
   let any = false, showPlan = false;
   const tm = {};
@@ -802,6 +814,22 @@ function coachReply(state, text, today) {
   const sim = JSON.parse(JSON.stringify(state)); sim.days = sim.days || {}; sim.todayMode = sim.todayMode || {};
 
   // 1) schedule changes said in passing ("my call was cancelled", "I'm off tomorrow")
+  if (I.callMoved) {
+    any = true; showPlan = true;
+    const to = callDate(I.callMoved, today);
+    let from = null; for (let k = 0; k < 8 && !from; k++) { const d = D.add(today, k); if (d !== to && dayInfo(state, d).status === 'call') from = d; }
+    const acts = [{ type: 'range', from: to, days: 1, patch: { status: 'call', minutes: 15, location: 'hospital' } }];
+    sim.days[to] = Object.assign({}, sim.days[to] || {}, acts[0].patch);
+    if (from) { const pat = (state.pattern || DEFAULT_PATTERN)[D.dow(from)] || {}; const fp = { status: pat.status === 'off' ? 'off' : 'work', minutes: pat.minutes || 45, location: 'gym' }; acts.push({ type: 'range', from, days: 1, patch: fp }); sim.days[from] = Object.assign({}, sim.days[from] || {}, fp); }
+    primary.push(...acts);
+    out.push('Call moved to ' + D.label(to) + (from ? ' (from ' + D.label(from) + ', which goes back to a normal ' + acts[1].patch.status + ' day)' : '') + '. ' + D.label(D.add(to, 1)) + ' becomes post-call, and the week re-balances.');
+  }
+  const curStatus = dayInfo(state, date).status;
+  if ((I.dayOff || I.workDay) && !I.callOff && curStatus === 'call') {
+    any = true;
+    out.push((date === today ? 'Today' : D.label(date)) + ' is marked as a call day, so I\'ve left it as is. If the call is off, tell me “my call was cancelled”.');
+    I.dayOff = I.workDay = false;
+  }
   if (I.callOff || I.dayOff || I.workDay) {
     any = true; showPlan = true;
     const cur = dayInfo(state, date);
@@ -842,7 +870,8 @@ function coachReply(state, text, today) {
   } else if (I.minutes && !I.travel && !(I.callOff || I.dayOff || I.workDay) && !I.logPast) { any = true; tm.minutes = I.minutes; out.push('Got it — ' + I.minutes + ' minutes. I\'ll trim to the highest-value pieces' + (I.minutes < 25 ? '; a shortened run keeps the habit but won\'t count toward advancing a stage.' : '.')); }
   if (I.home) { any = true; tm.location = 'home'; out.push('Switching to your home equipment. Machines are replaced with band, dumbbell or bodyweight options that keep the same training goal.'); }
   if (I.outdoor && !I.home) { any = true; tm.location = 'outdoor'; out.push('Outdoor version: run/walk on a flat route; strength uses bodyweight.'); }
-  if (I.gym && !I.outdoor && dayInfo(sim, date).location !== 'gym') { any = true; tm.location = 'gym'; out.push('Gym it is — machines and treadmill back in.'); }
+  if (I.gym && !I.outdoor && dayInfo(sim, date).status === 'call') { any = true; out.push((date === today ? 'Today' : D.label(date)) + ' is marked as a call day (in the hospital). If that changed, tell me “my call was cancelled”.'); }
+  else if (I.gym && !I.outdoor && dayInfo(sim, date).location !== 'gym') { any = true; tm.location = 'gym'; out.push('Gym it is — machines and treadmill back in.'); }
   if (I.treadmill) {
     any = true;
     out.push('Treadmill taken. Best option: run the same intervals outdoors (or an indoor track) — that keeps progression credit. If neither works, do 25–30 min on the bike or elliptical as aerobic work; it counts as cardio, not as a run, because cycling doesn\'t load bones and tendons the way running does.');
@@ -858,6 +887,7 @@ function coachReply(state, text, today) {
       else out.push('Tell me a number (e.g., “hip 4/10”) so I can log it accurately.');
       tm.hip = true;
     } else {
+      if (p != null) actions.push({ label: 'Log hip check (' + p + '/10)', act: { type: 'check', date: today, patch: { pain: p, flags: [] } } });
       out.push('Hip discomfort noted' + (p != null ? ' (' + p + '/10)' : '') + '. Today\'s plan drops running and deeper hip-flexion work and keeps pain-free strength and low-impact cardio. Rule of thumb: ≤2/10 during exercise and back to baseline by the next morning. Tell me tomorrow how it feels.');
       tm.hip = true;
     }
@@ -866,22 +896,25 @@ function coachReply(state, text, today) {
   if (I.want) {
     any = true; showPlan = true;
     const ci = dayInfo(sim, date);
-    const hipLvl = tm.hip ? (hip.level === 'red' ? 'red' : 'amber') : hipStatus(state, date).level;
+    const hipLvl = (tm.hip || ((state.todayMode || {})[date] || {}).hip) ? (hip.level === 'red' ? 'red' : 'amber') : hipStatus(state, date).level;
     const ranDay = d => completed(state).some(s => s.date === d && (s.type === 'run' || s.type === 'combo'));
     if (I.want === 'run' || I.want === 'fivek') {
-      if (ci.status === 'call') {
+      if (precallDate === date) {
+        out.push('You\'re marking ' + (date === today ? 'today' : D.label(date)) + ' as a call day, so I won\'t schedule a run in it. If you have time before the call starts, an easy 20–30 min run/walk is fine off-plan — log it afterwards (“I ran 25 minutes today”).');
+        showPlan = false;
+      } else if (ci.status === 'call') {
         out.push((date === today ? 'Today' : D.label(date)) + ' is marked as a call day (in the hospital), so there\'s no run slot. If the call changed, apply below and I\'ll put the run in.');
         actions.unshift({ label: 'Not on call — run ' + dl, act: { type: 'multi', acts: [{ type: 'range', from: date, days: 1, patch: { status: 'work', minutes: I.minutes || 45, location: 'gym' } }, { type: 'todayMode', date, patch: { sessionType: 'run', forceRun: true, fiveK: I.want === 'fivek' ? true : null, rest: null } }] } });
         showPlan = false;
       } else if (hipLvl !== 'green') {
         out.push('I\'m not putting a run in ' + dl + ': hip status is ' + hipLvl + (hip.why ? ' (' + hip.why + ')' : '') + '. With FAI, impact is the first thing to drop while symptoms settle; low-impact cardio keeps the aerobic work going. Runs come back once the hip is back near baseline.');
         tm.sessionType = 'cardio'; tm.forceRun = null;
-      } else if (ranDay(date) && I.want === 'run') {
+      } else if (ranDay(date)) {
         out.push('You already logged a run ' + dl + '. One run a day is plenty at this stage — optional mobility instead.');
         tm.sessionType = 'mobility';
       } else {
         tm.sessionType = 'run'; tm.forceRun = true; tm.rest = null;
-        if (I.want === 'fivek') tm.fiveK = true;
+        tm.fiveK = I.want === 'fivek' ? true : null;
         const ev = evalStage(state, date);
         const lines = [];
         if (I.want === 'fivek') lines.push(ev.stage >= 9 ? 'Your 5K attempt is set.' : 'Your 5K is set as a run/walk at your current stage (' + ev.stage + '): your normal jogging, the rest of the 3.1 mi brisk walking. Jogging volume stays at your stage, so this is safe at any point.' + (fiveKWindow(date) ? '' : ' It\'s earlier than the planned final week, so treat it as a dress rehearsal — it won\'t change your stage.'));
@@ -908,8 +941,8 @@ function coachReply(state, text, today) {
   }
   if (I.travel) {
     any = true;
-    const n = I.travelDays || 3;
-    const start = I.tomorrow ? D.add(today, 1) : today;
+    const n = I.travelDays || (I.travelNextWeek ? 7 : 3);
+    const start = I.travelNextWeek ? D.add(D.monday(today), 7) : I.tomorrow ? D.add(today, 1) : today;
     out.push('Travel mode for ' + n + ' day' + (n > 1 ? 's' : '') + ' from ' + D.label(start) + ': home/hotel equipment, ' + (I.minutes || 30) + ' min available. Expect short bodyweight strength, outdoor or hotel-treadmill run/walks, and no catch-up cramming afterwards.');
     actions.push({ label: 'Mark ' + n + ' travel day' + (n > 1 ? 's' : ''), act: { type: 'range', from: start, days: n, patch: { status: 'travel', location: 'home', minutes: I.minutes || 30 } } });
   }

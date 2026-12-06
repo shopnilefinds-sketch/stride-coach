@@ -30,6 +30,7 @@ async def main():
         alt = await pg.inner_text('.card.lane')
         ok('Alternatives offer a real run on post-call day', 'Run/walk · Stage 1' in alt.split('Alternatives')[1], '')
         await pg.screenshot(path='shots/v2_01_postcall_today.png', full_page=True)
+        ok('Post-call: "Run instead" shown near the top', 'Run instead' in txt.split('Where')[0], '')
         await pg.click('.card.lane [data-act=type][data-v=run]'); await pg.wait_for_timeout(250)
         txt = await pg.inner_text('main')
         ok('Picking run alternative puts run in today', 'Run/walk · Stage 1' in txt.split('Alternatives')[0] and 'your call' in txt.lower(), '')

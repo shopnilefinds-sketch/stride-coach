@@ -191,6 +191,10 @@ function planCard(d, isToday) {
   const A = ' data-d="' + d + '"';
   let h = '<div class="card lane"><div class="row"><p class="eyebrow sp">' + (isToday ? '' : esc(D.label(d, { weekday: 'long', month: 'long' })) + ' · ') + esc(STATUS[info.status] || '') + (info.auto ? ' (after call)' : '') + ' · ' + esc(LOCS[c.location] || c.location) + '</p>' + hipPill(c.hipG) + '</div>' +
     '<h2>' + esc(w.title) + '</h2><p class="muted" style="margin:0">~' + w.est + ' min' + (w.type === 'run' ? ' · ' + esc(FE.STAGES[w.stage - 1].label) : '') + (tm.sessionType ? ' · your pick' : '') + '</p>';
+  if (w.type !== 'run' && !tm.sessionType && c.location !== 'hospital' && c.hip === 'green' && (info.status === 'postcall' || tm.energy === 'low') && ['cardio', 'mobility', 'rest'].includes(w.type)) {
+    const rw = FE.generate(S, 'run', Object.assign({}, c, { minutes: c.minutes >= 10 ? c.minutes : 30, forceRun: true }));
+    if (rw.type === 'run') h += '<button class="opt" style="margin-top:10px" data-act="type"' + A + ' data-v="run"><span class="sp"><b>Feeling OK? Run instead · ~' + rw.est + ' min</b><small>' + esc(FE.STAGES[rw.stage - 1].label) + ' · easy, conversational — moves your 5K stage forward</small></span>›</button>';
+  }
   if (c.location === 'hospital') h += '<p class="note">On call — in the hospital: bodyweight only, no cardio. Change the day in Schedule if your plans change.</p>';
   else h += '<div class="lbl">Where</div><div class="seg">' + ['gym', 'home', 'outdoor'].map(l => '<button data-act="tm"' + A + ' data-k="location" data-v="' + l + '" ' + pressed(c.location === l) + '>' + LOCS[l] + '</button>').join('') + '</div>';
   h += '<div class="lbl">Time available</div><div class="seg">' + [10, 20, 30, 45, 60].map(m => '<button data-act="tm"' + A + ' data-k="minutes" data-v="' + m + '" ' + pressed(c.minutes === m) + '>' + m + '</button>').join('') + '</div>';
@@ -584,8 +588,8 @@ function markAllDone(items) {
 }
 function createPast(date, type, location, mod, minutes) {
   const c = ctxFor(date), loc = location || (c.location === 'hospital' ? 'home' : c.location);
-  const w = FE.generate(S, type, Object.assign({}, c, { location: loc, minutes: type === 'run' ? 90 : (minutes || 45), energy: 'normal', hip: 'green', forceRun: type === 'run', cardioOverride: mod || undefined, extra: false }));
-  const ns = { id: 's' + uid8(), date, type: w.type, planned: w.planned, template: w.template, title: w.title, status: 'completed', startedAt: now(), elapsedMs: 0, durationMin: minutes || null, hip: { before: null, during: null, after: null, flags: [] }, rpe: null, ctx: { location: loc, hip: 'green' }, items: w.items.filter(i => !i.warm).map(toLog), notes: '', updatedAt: now() };
+  const w = FE.generate(S, type, Object.assign({}, c, { location: loc, minutes: type === 'run' ? (minutes || 90) : (minutes || 45), energy: 'normal', hip: 'green', forceRun: type === 'run', fiveK: date === FE.PROGRAM.race, cardioOverride: mod || undefined, extra: false }));
+  const ns = { id: 's' + uid8(), date, type: w.type, planned: w.planned, template: w.template, title: w.title, status: 'draft', startedAt: now(), elapsedMs: 0, durationMin: minutes || null, hip: { before: null, during: null, after: null, flags: [] }, rpe: null, ctx: { location: loc, hip: 'green' }, items: w.items.filter(i => !i.warm).map(toLog), notes: '', updatedAt: now() };
   markAllDone(ns.items);
   if (minutes) { const cd = ns.items.find(i => i.kind === 'cardio'); if (cd) { cd.log.minutes = minutes; cd.minutes = minutes; ns.items = ns.items.filter(i => i.kind !== 'mob'); } }
   S.sessions[ns.id] = ns; ui.editId = ns.id;
@@ -724,7 +728,7 @@ document.addEventListener('click', e => {
       s.rpe = f.rpe; s.energy = f.energy; s.hip.after = f.hipAfter; s.hip.flags = f.flags; s.durationMin = f.dur === '' ? null : +f.dur; s.notes = f.notes; s.status = 'completed'; s.endedAt = now();
       finalize(s); touch(s); S.activeId = null; ui.rest = null;
       if (wake) { try { wake.release(); } catch (er) {} }
-      if (S.todayMode[s.date]) { delete S.todayMode[s.date].sessionType; delete S.todayMode[s.date].extra; }
+      if (S.todayMode[s.date]) { for (const k of ['sessionType', 'extra', 'forceRun', 'fiveK']) delete S.todayMode[s.date][k]; if (!Object.keys(S.todayMode[s.date]).length) delete S.todayMode[s.date]; }
       save(); openSheet({ kind: 'summary', lines: summaryLines(s) }); location.hash = 'today'; break;
     }
     case 'discard': openSheet({ kind: 'confirm', title: 'Discard this workout?', body: 'Everything logged in this session will be removed.', yes: 'Discard', run: () => { S.sessions[s.id] = { id: s.id, date: s.date, deleted: true, updatedAt: now() }; S.activeId = null; ui.rest = null; } }); break;
@@ -771,7 +775,7 @@ document.addEventListener('change', e => {
   touch(s); save();
 });
 document.addEventListener('submit', e => { if (e.target.dataset.form === 'coach') { e.preventDefault(); const i = $('#cin'); askCoach(i.value); } });
-window.addEventListener('hashchange', () => { if (location.hash !== '#workout') ui.editId = null; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (location.hash !== '#workout') { const e = ui.editId && S.sessions[ui.editId]; if (e && e.status === 'draft') { S.sessions[e.id] = { id: e.id, date: e.date, deleted: true, updatedAt: now() }; save(); } ui.editId = null; } render(); window.scrollTo(0, 0); });
 
 async function doExport() {
   const data = JSON.stringify(S, null, 1), name = 'stride-backup-' + today() + '.json';
