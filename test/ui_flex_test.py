@@ -63,6 +63,15 @@ async def main():
         it0 = await pg.evaluate(f"{S}.sessions[{S}.activeId].items[0].sets.every(x=>x.done)"); ok('"All sets" marks every set of an exercise', it0)
         await pg.click('[data-act=restSkip]') if await pg.locator('[data-act=restSkip]').count() else None
         await pg.click('[data-act=discard]'); await pg.click('[data-act=confirmYes]'); await pg.wait_for_timeout(150)
+        # --- Journey 2b: Legs tired chip -> upper body + core
+        await day(pg, '2026-12-07')
+        await pg.click('.card.lane [data-act=tmt][data-k=legs]'); await pg.wait_for_timeout(200)
+        txt = await pg.inner_text('main')
+        if 'Upper body + core' not in txt.split('Alternatives')[0]:
+            await pg.click('.card.lane .opt[data-act=type][data-v=strength]'); await pg.wait_for_timeout(200); txt = await pg.inner_text('main')
+        ok('Legs tired chip gives upper body + core', 'Upper body + core' in txt.split('Alternatives')[0] and 'Low step-up' not in txt.split('Alternatives')[0], '')
+        await pg.screenshot(path='shots/v2_06_legs_tired.png', full_page=True)
+        await pg.click('.card.lane [data-act=tmReset]'); await pg.wait_for_timeout(150)
         # --- Journey 3: call cancelled
         await pg.evaluate(f"{S}.days['2026-12-08']={{status:'call',minutes:15,location:'hospital'}}; localStorage.setItem('stride.v1', JSON.stringify({S}))")
         await day(pg, '2026-12-08')

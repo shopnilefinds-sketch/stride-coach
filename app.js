@@ -96,7 +96,7 @@ function cleanTodayModes() { const t = today(); for (const k of Object.keys(S.to
 function ctxFor(date) {
   const info = FE.dayInfo(S, date), tm = S.todayMode[date] || {}, hipG = FE.hipStatus(S, date);
   let hip = hipG.level; if (tm.hip && hip === 'green') hip = 'amber';
-  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, info, tm, hipG };
+  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, legs: !!tm.legs, info, tm, hipG };
 }
 function plannedType(date) {
   // intent of the day ignoring a "limited time" choice, so limited time compresses rather than replaces the session
@@ -198,7 +198,7 @@ function planCard(d, isToday) {
   if (c.location === 'hospital') h += '<p class="note">On call — in the hospital: bodyweight only, no cardio. Change the day in Schedule if your plans change.</p>';
   else h += '<div class="lbl">Where</div><div class="seg">' + ['gym', 'home', 'outdoor'].map(l => '<button data-act="tm"' + A + ' data-k="location" data-v="' + l + '" ' + pressed(c.location === l) + '>' + LOCS[l] + '</button>').join('') + '</div>';
   h += '<div class="lbl">Time available</div><div class="seg">' + [10, 20, 30, 45, 60].map(m => '<button data-act="tm"' + A + ' data-k="minutes" data-v="' + m + '" ' + pressed(c.minutes === m) + '>' + m + '</button>').join('') + '</div>';
-  h += '<div class="lbl">' + (isToday ? 'How are you today?' : 'Expecting') + '</div><div class="chips"><button class="chip warn" data-act="tmt"' + A + ' data-k="energy" ' + pressed(tm.energy === 'low') + '>Low energy / post-call</button><button class="chip warn" data-act="tmt"' + A + ' data-k="hip" ' + pressed(tm.hip) + '>Hip discomfort</button><button class="chip" data-act="tmt"' + A + ' data-k="rest" ' + pressed(tm.rest) + '>Rest day</button>' + (isToday ? '<button class="chip" data-act="tmt"' + A + ' data-k="extra" ' + pressed(tm.extra) + '>Feeling good</button>' : '') + '</div>';
+  h += '<div class="lbl">' + (isToday ? 'How are you today?' : 'Expecting') + '</div><div class="chips"><button class="chip warn" data-act="tmt"' + A + ' data-k="energy" ' + pressed(tm.energy === 'low') + '>Low energy / post-call</button><button class="chip warn" data-act="tmt"' + A + ' data-k="hip" ' + pressed(tm.hip) + '>Hip discomfort</button><button class="chip warn" data-act="tmt"' + A + ' data-k="legs" ' + pressed(tm.legs) + '>Legs tired</button><button class="chip" data-act="tmt"' + A + ' data-k="rest" ' + pressed(tm.rest) + '>Rest day</button>' + (isToday ? '<button class="chip" data-act="tmt"' + A + ' data-k="extra" ' + pressed(tm.extra) + '>Feeling good</button>' : '') + '</div>';
   if (w.notes.length) h += w.notes.map(n => '<p class="note">' + esc(n) + '</p>').join('');
   if (w.items.length) {
     h += '<ol class="ex">' + w.items.map(itemLine).join('') + '</ol>';

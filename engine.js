@@ -129,6 +129,8 @@ const TEMPLATES = {
        pri: ['sit_to_stand_high', 'glute_bridge', 'calf_raise', 'standing_abd', 'seated_cable_row', 'machine_chest_press', 'forearm_plank'] },
   B: { name: 'Strength B', ids: ['step_up', 'db_rdl', 'lat_pulldown', 'machine_shoulder_press', 'machine_abd', 'sl_calf_raise', 'pallof_press', 'side_plank_knee'],
        pri: ['step_up', 'db_rdl', 'sl_calf_raise', 'machine_abd', 'lat_pulldown', 'side_plank_knee', 'machine_shoulder_press', 'pallof_press'] },
+  U: { name: 'Upper body + core (legs recovering)', ids: ['machine_chest_press', 'seated_cable_row', 'machine_shoulder_press', 'lat_pulldown', 'glute_bridge', 'side_lying_abd', 'dead_bug', 'pallof_press', 'side_plank_knee'],
+       pri: ['machine_chest_press', 'seated_cable_row', 'lat_pulldown', 'machine_shoulder_press', 'dead_bug', 'pallof_press', 'glute_bridge', 'side_lying_abd', 'side_plank_knee'] },
 };
 
 const LOC_EQ = {
@@ -438,7 +440,7 @@ function planTwoWeeks(state, today) {
 
 /* ---------------- workout generation ---------------- */
 function nextTemplate(state, date) {
-  const last = completed(state).filter(s => (s.type === 'strength' || s.type === 'combo') && s.date <= date).pop();
+  const last = completed(state).filter(s => (s.type === 'strength' || s.type === 'combo') && s.date <= date && s.template !== 'U').pop();
   return last && last.template === 'A' ? 'B' : (last ? 'A' : 'A');
 }
 function strengthSets(state) {
@@ -588,6 +590,7 @@ function generate(state, type, ctx) {
   if (ctx.hip === 'red') notes.push(HIP_COPY.red);
   else if (ctx.hip === 'amber') notes.push(HIP_COPY.amber);
   if (ctx.location === 'hospital' && (type === 'run' || type === 'combo' || type === 'cardio')) type = 'strength';
+  if (ctx.legs && (type === 'run' || type === 'combo')) notes.push('Heavy legs the day after a run are normal and an easy run is still fine. If they feel sore rather than just tired, pick the upper-body + core session under Alternatives (Strength) instead.');
   const chosenRun = low && ctx.forceRun && ctx.hip === 'green' && (type === 'run' || type === 'combo');
   if (chosenRun) notes.push('Run on a post-call / low-energy day (your call): same stage, keep it conversational (effort ≤5/10). Stop early if your legs feel heavy or your heart rate runs high — a shorter run still counts for consistency.');
   else if (low) notes.push('Low-energy / post-call version: effort capped at 5/10, no load increases, no run progression.');
@@ -623,9 +626,10 @@ function generate(state, type, ctx) {
     const t = buildStrength(state, ctx, budget);
     items = t.items; template = t.template; title = ctx.location === 'hospital' ? 'Bodyweight strength (call day)' : (TEMPLATES[t.template] || {}).name || 'Strength';
     if (ctx.location === 'hospital') notes.push('Call day: optional, bodyweight only, effort ≤5/10. Skipping it is fine.');
+    if (ctx.legs) notes.push('Legs recovering: upper body and core at normal effort; legs get only light bodyweight hip-stabilizer work. No squats, step-ups, deadlifts or calf raises today.');
     if (t.circuit) { title = 'Express strength circuit'; notes.push('Circuit: move between exercises with ~20 s rest, rest 60 s between rounds.'); }
     const rem = budget - estMin(items);
-    if (rem >= 12 && !low && ctx.location !== 'hospital') { const mod = pickCardio(state, ctx, false); items.push(cardioItem(state, mod, Math.min(20, rem - 2), ctx, 'Aerobic finisher — counts toward cardio, not running.')); }
+    if (rem >= 12 && !low && !ctx.legs && ctx.location !== 'hospital') { const mod = pickCardio(state, ctx, false); items.push(cardioItem(state, mod, Math.min(20, rem - 2), ctx, 'Aerobic finisher — counts toward cardio, not running.')); }
     if (ctx.hip === 'red') notes.push('Lower-body loading removed today. Calf raises stay only if pain-free.');
   } else if (type === 'cardio') {
     const mod = ctx.cardioOverride && !CARDIO[ctx.cardioOverride].run ? ctx.cardioOverride : pickCardio(state, ctx, false);
@@ -653,7 +657,7 @@ function generate(state, type, ctx) {
   return { type: kind, planned: type, title, items, notes, template, stage, est, ctx, hip: ctx.hip };
 }
 function buildStrength(state, ctx, budget, short) {
-  const template = ctx.location === 'hospital' ? 'A' : nextTemplate(state, ctx.date);
+  const template = ctx.legs ? 'U' : ctx.location === 'hospital' ? 'A' : nextTemplate(state, ctx.date);
   const T = TEMPLATES[template];
   let sets = strengthSets(state);
   if (ctx.energy === 'low') sets = Math.min(sets, 2);
@@ -670,15 +674,17 @@ function buildStrength(state, ctx, budget, short) {
   const order = T.ids;
   let keep = chosen.slice();
   const build = (k, s) => order.map(id => k.find(c => c.id === id)).filter(Boolean).map(c => mkItem(state, c.ex, ctx, s));
-  let items = build(keep, sets);
-  while (estMin(items) > budget && sets > 2) { sets--; items = build(keep, sets); }
-  while (estMin(items) > budget && keep.length > 4) { keep = keep.slice(0, -1); items = build(keep, sets); }
+  const light = it => { if (template === 'U' && LOWER.includes(it.pat)) { it.targetSets = Math.min(it.targetSets, 2); it.load = 'Bodyweight only, easy — keeps the hip stabilizers active without tiring the legs'; } return it; };
+  const build0 = build; const buildL = (k, s2) => build0(k, s2).map(light);
+  let items = buildL(keep, sets);
+  while (estMin(items) > budget && sets > 2) { sets--; items = buildL(keep, sets); }
+  while (estMin(items) > budget && keep.length > 4) { keep = keep.slice(0, -1); items = buildL(keep, sets); }
   let circuit = false;
   if (estMin(items) > budget) {
     circuit = true;
     const rounds = budget <= 12 ? 1 : 2;
     keep = keep.slice(0, budget <= 12 ? 4 : 5);
-    items = build(keep, rounds).map(it => Object.assign(it, { rest: 20 }));
+    items = buildL(keep, rounds).map(it => Object.assign(it, { rest: 20 }));
     while (estMin(items) > budget && items.length > 3) items.pop();
   }
   return { items, template, circuit };
@@ -713,7 +719,9 @@ function parseCoach(text) {
   const when = t.match(/\b(tonight|today|tomorrow|(?:this |next |on )?(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)\b/);
   if (!I.callOff && /\b(on call|call|night shift|overnight shift|working overnight)\b/.test(t) && !callPast && (when || /going on call|before (my|the) call/.test(t))) { I.precall = true; I.callWhen = when ? when[1] : 'tonight'; }
   else if (!I.callOff && /on call|post.?call|overnight|no sleep|didn't sleep|night shift/.test(t)) I.postcall = true;
-  if (/tired|exhausted|wiped|low energy|drained|fatigued/.test(t)) I.low = true;
+  const legsRe = /\b(?:my )?(?:legs?|quads?|calves|hamstrings?) (?:are |is |feel |feels |are feeling |still )*(?:tired|heavy|sore|dead|fatigued|achy|tight|beat|stiff)|\b(?:tired|heavy|sore|dead|achy) legs\b|\bupper[- ]body(?: only)?\b|\b(?:spare|rest|easy on|go easy on|save) (?:my |the )?legs\b|\bno legs?\b|\bskip legs\b/;
+  if (legsRe.test(t)) I.legs = true;
+  if (/tired|exhausted|wiped|low energy|drained|fatigued/.test(t.replace(legsRe, ' '))) I.low = true;
   if (/(can't|cannot|can not|not able to|unable to|won't|no) (go to |get to |make it to )?(the )?gym|at home|from home/.test(t)) I.home = true;
   else if (/\b(?:at|to|in|going to|hit) the gym\b|\bgym today\b/.test(t)) I.gym = true;
   if (/\b(outside|outdoors|park)\b/.test(t)) I.outdoor = true;
@@ -743,7 +751,8 @@ function parseCoach(text) {
   }
   // logging something already done (past tense)
   const past = /\bhad (?:a |my )?\w+ planned\b/.test(t) ? null : t.match(/\bi (?:just |already |also )?(ran(?! (?:out|late|into|over|behind|around|errands|short))|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|\b(?:i |already )(?:just )?(?:did|finished|completed|had) (?:a |my |some |an |the )?(?:(\d{1,3}) ?(?:-| )?min(?:ute)?s? (?:of )?)?(run|jog|workout|strength|weights|lift|bike|cycling|spin|cardio|elliptical|walk|mobility|stretch(?:ing)?|session)\b/);
-  if (past && !I.missed) {
+  if (past && /\b(?:because|since|as|after|from)\s+(?:i\s+)?(?:just\s+|already\s+)?$/.test(t.slice(Math.max(0, past.index - 16), past.index + (t.slice(past.index, past.index + 2) === 'i ' ? 0 : 0)) + ' ') ) I.pastReason = true;
+  if (past && !I.missed && !I.pastReason) {
     const w = past[1] || past[3];
     I.logPast = /ran|jog|run/.test(w) ? 'run' : /bik|cycl|rode|spin/.test(w) ? 'bike' : /ellip/.test(w) ? 'elliptical' : /walk/.test(w) ? 'walk' : /lift|strength|weight/.test(w) ? 'strength' : /stretch|mobil/.test(w) ? 'mobility' : /cardio/.test(w) ? 'bike' : /swam/.test(w) ? 'cardio' : 'strength';
   }
@@ -787,7 +796,7 @@ function pastDate(w, today) {
 function ctxOf(state, date) {
   const info = dayInfo(state, date), tm = (state.todayMode || {})[date] || {};
   let hip = hipStatus(state, date).level; if (tm.hip && hip === 'green') hip = 'amber';
-  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, info, tm };
+  return { date, location: info.location, minutes: info.minutes || 0, energy: tm.energy || (info.status === 'postcall' ? 'low' : 'normal'), hip, extra: !!tm.extra, legs: !!tm.legs, cardioOverride: tm.cardioOverride, forceRun: tm.forceRun, fiveK: tm.fiveK, info, tm };
 }
 function previewDay(state, date, today) {
   const c = ctxOf(state, date), tm = c.tm;
@@ -930,14 +939,25 @@ function coachReply(state, text, today) {
       out.push(({ strength: 'Strength ' + dl + ' it is.', cardio: (I.mod ? ({ bike: 'Bike', elliptical: 'Elliptical', walk: 'Brisk walk' }[I.mod]) : 'Easy cardio') + ' ' + dl + ' — good aerobic work. For the 5K, remember it counts as cardio, not as a run; your run stage moves only with run/walks.', mobility: 'Mobility ' + dl + ' — a good recovery choice.' })[I.want] + ' The week re-balances around it.');
     }
   }
+  if (I.legs) {
+    any = true; showPlan = true; tm.legs = true;
+    if (!I.want || I.want === 'strength') {
+      if (!I.want) { tm.sessionType = 'strength'; tm.forceRun = null; tm.fiveK = null; tm.rest = null; }
+      out.push('Legs get the day off: upper body and core at normal effort, plus only light bodyweight glute bridges and side-lying abduction to keep the hip stabilizers working. ' + (completed(state).some(s => s.date === D.add(date, -1) && s.run) ? 'Heavy legs the day after a run are expected — this lets them recover for the next one. ' : '') + 'If the legs are sore rather than just tired, or the hip joins in, tell me.');
+    }
+  }
   // 4) logging something already done
   if (I.logPast) {
     any = true;
     const pd = pastDate(I.refs.filter(r => r === 'yesterday' || r === 'today' || /^(last |on )?(sun|mon|tue|wed|thu|fri|sat)/.test(r))[0], today);
     const type = I.logPast === 'run' ? 'run' : I.logPast === 'strength' ? 'strength' : I.logPast === 'mobility' ? 'mobility' : 'cardio';
     const mod = ['bike', 'elliptical', 'walk'].includes(I.logPast) ? I.logPast : null;
+    const already = completed(state).some(s => s.date === pd && (type === 'run' ? !!s.run : sessionKind(s) === type));
+    if (already) { out.push('That ' + KIND[type] + ' on ' + (pd === today ? 'today' : D.label(pd)) + ' is already in your log.'); }
+    else {
     out.push('Let\'s log it: ' + KIND[type] + (mod ? ' (' + mod + ')' : '') + ' on ' + (pd === today ? 'today' : D.label(pd)) + (I.minutes ? ', ' + I.minutes + ' min' : '') + '. Tap below — it opens prefilled so you can confirm ' + (type === 'run' ? 'how much you jogged, effort and hip (that decides whether it counts toward the next stage).' : 'the details and effort.'));
     actions.unshift({ label: 'Log it', act: { type: 'logPast', date: pd, kind: type, mod, minutes: I.minutes || null } });
+    }
   }
   if (I.travel) {
     any = true;

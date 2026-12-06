@@ -217,4 +217,17 @@ t('v2: goal outlook is computed and explained', () => {
   const g = FE.goalOutlook(S0, '2026-12-06'); assert.ok(g.projected >= 1 && g.projected <= 9); assert.ok(/Best case/.test(g.note));
   const few = FE.goalOutlook(add(S0, runS('2026-12-16', 1)), '2026-12-28'); assert.ok(few.projected <= 3, 'one run in 2 weeks projects low: ' + few.projected); assert.equal(few.level, 'a');
 });
+t('v2.2: tired legs -> upper body + core, legs only light hip-stabilizer work', () => {
+  let s = add(S0, runS('2026-12-05', 1));
+  const r = FE.coachReply(s, 'Today I feel like I need to do some strength, but my legs are tired because I did a run yesterday', '2026-12-06');
+  assert.ok(r.intents.legs && !r.intents.low && !r.intents.logPast, JSON.stringify(r.intents));
+  assert.equal(r.actions[0].act.patch.legs, true); assert.equal(r.actions[0].act.patch.sessionType, 'strength');
+  for (const loc of ['gym', 'home', 'outdoor']) {
+    const w = FE.generate(s, 'strength', { date: '2026-12-06', location: loc, minutes: 45, hip: 'green', legs: true });
+    const lower = w.items.filter(i => ['squat', 'single', 'calf'].includes(i.pat) || i.exId === 'db_rdl');
+    assert.equal(lower.length, 0, loc + ': ' + lower.map(i => i.name)); assert.ok(!w.items.some(i => i.kind === 'cardio'), 'no leg cardio finisher');
+    assert.ok(w.items.filter(i => ['push', 'pull', 'vpull', 'vpush'].includes(i.pat)).length >= (loc === 'outdoor' ? 1 : 3), loc);
+  }
+  assert.equal(FE.coachReply(s, 'I ran 20 minutes yesterday', '2026-12-06').actions.length, 0, 'already logged');
+});
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
