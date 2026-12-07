@@ -58,6 +58,18 @@ const L = [
   { id: 'band_walk', name: 'Banded lateral walk', pat: 'abd', eq: ['band'], hip: 0, diff: 2, sets: 2, reps: 12, side: true, rest: 45, cue: 'Band above knees, slight bend, step sideways keeping tension.', hipNote: 'Stay tall; small knee bend only.' },
   { id: 'machine_abd', name: 'Hip abduction machine', pat: 'abd', eq: ['machine'], hip: 1, diff: 1, sets: 2, reps: 12, rest: 60, cue: 'Controlled out-and-in, 2 s return.', hipNote: 'Sit tall; stop if seated flexion pinches.' },
   { id: 'clamshell', name: 'Clamshell', pat: 'abd', eq: ['none'], hip: 0, diff: 1, sets: 2, reps: 15, side: true, rest: 45, cue: 'Side-lying, knees bent ~45°, open top knee without rolling back.', hipNote: 'Keep hips only mildly bent.' },
+  // hip adductors (often the weakest group in symptomatic FAI)
+  { id: 'adductor_squeeze', name: 'Adductor squeeze (ball/pillow)', pat: 'add', eq: ['none'], hip: 0, diff: 1, sets: 2, reps: 10, rest: 45, cue: 'Lie on your back, knees bent, pillow or ball between the knees. Squeeze 5 s at a firm but pain-free effort, relax.', hipNote: 'Gentle start for the adductors. Groin pain means ease off.' },
+  { id: 'side_lying_add', name: 'Side-lying hip adduction', pat: 'add', eq: ['none'], hip: 0, diff: 1, sets: 2, reps: 12, side: true, rest: 45, cue: 'Lie on your side, top foot on the floor in front of the bottom knee. Lift the straight bottom leg, 2 s down.', hipNote: 'Bottom hip stays straight (neutral) — hip-friendly.' },
+  { id: 'copenhagen_short', name: 'Short-lever Copenhagen plank', pat: 'add', eq: ['bench'], hip: 1, diff: 2, sets: 2, secs: 15, side: true, rest: 60, cue: 'Side plank on your forearm with the top KNEE on a bench (short lever), bottom leg free. Lift hips into a straight line and hold.', hipNote: 'Hip stays straight. Groin pain or pinch: switch to side-lying adduction. Do not progress to the long-lever (foot on bench) version yet.' },
+  { id: 'cable_adduction', name: 'Standing cable adduction', pat: 'add', eq: ['cable'], hip: 0, diff: 2, sets: 2, reps: 12, side: true, rest: 60, cue: 'Ankle strap on the near leg, hold the frame, sweep the leg across to midline only.', hipNote: 'Stop at midline — never cross the leg in front of the other (adduction + flexion).' },
+  // hip flexors, strengthened BELOW 90° (flexor weakness is common in FAI; deep flexion is the provocative range)
+  { id: 'standing_hip_flex', name: 'Standing hip flexion (knee below hip)', pat: 'hflex', eq: ['none'], hip: 0, diff: 1, sets: 2, reps: 10, side: true, rest: 45, cue: 'Hold support, stand tall. Lift one knee to just BELOW hip height, hold 2 s, lower slowly.', hipNote: 'Stop short of hip height — flexion past 90° is the impingement zone. Any front-of-hip pinch: lower the lift.' },
+  { id: 'band_hip_flex', name: 'Banded standing hip flexion', pat: 'hflex', eq: ['band'], hip: 0, diff: 2, sets: 2, reps: 10, side: true, rest: 45, cue: 'Light band around both feet, hold support, lift the knee to just below hip height against the band, 2 s down.', hipNote: 'Knee stays below hip height. Use the lightest band first.' },
+  { id: 'cable_hip_flex', name: 'Standing cable hip flexion', pat: 'hflex', eq: ['cable'], hip: 0, diff: 2, sets: 2, reps: 10, side: true, rest: 60, cue: 'Ankle strap, face away from the cable, drive the knee forward to just below hip height, 2 s back.', hipNote: 'Knee below hip height, upright trunk.' },
+  // single-leg balance / pelvic control (impaired in FAI; also prepares for the single-leg stance of running)
+  { id: 'sl_balance', name: 'Single-leg balance', pat: 'balance', eq: ['none'], hip: 0, diff: 1, sets: 2, secs: 30, side: true, rest: 30, cue: 'Near a support, stand on one leg, soft knee, pelvis level, tall. Progress: eyes closed or slow arm reaches.', hipNote: 'Keep the knee over the foot and the pelvis level; do not let the hip drop.' },
+  { id: 'sl_reach', name: 'Single-leg balance with reach', pat: 'balance', eq: ['none'], hip: 0, diff: 2, sets: 2, reps: 6, side: true, rest: 30, cue: 'On one leg, slowly reach the free foot forward, sideways and back, touching lightly.', hipNote: 'Small reaches; no deep bending of the standing hip.' },
   // calves
   { id: 'calf_raise', name: 'Standing calf raise', pat: 'calf', eq: ['none'], hip: 0, diff: 1, sets: 2, reps: 15, rest: 45, cue: 'Hold support, rise high, 2 s lower.', hipNote: '' },
   { id: 'calf_raise_machine', name: 'Calf raise machine', pat: 'calf', eq: ['machine'], hip: 0, diff: 2, sets: 2, reps: 12, rest: 60, cue: 'Full range, pause at top.', hipNote: '' },
@@ -119,16 +131,22 @@ const AVOID = [
   'Rowing machine at full catch; recumbent bike or a low saddle',
   'End-range flexion + adduction + internal rotation (e.g., crossing a bent knee across the body)',
 ];
-const PAT_NAME = { squat: 'Squat / sit-to-stand', hinge: 'Hip hinge / glutes', single: 'Single-leg', abd: 'Hip abductors', calf: 'Calves', push: 'Horizontal push', pull: 'Horizontal pull', vpull: 'Vertical pull', vpush: 'Overhead push', core_a: 'Core (anti-extension)', core_l: 'Core (lateral)', core_r: 'Core (anti-rotation)', carry: 'Carry' };
-const LOWER = ['squat', 'hinge', 'single', 'abd'];
+const PAT_NAME = { squat: 'Squat / sit-to-stand', hinge: 'Hip hinge / glutes', single: 'Single-leg', abd: 'Hip abductors', calf: 'Calves', push: 'Horizontal push', pull: 'Horizontal pull', vpull: 'Vertical pull', vpush: 'Overhead push', core_a: 'Core (anti-extension)', core_l: 'Core (lateral)', core_r: 'Core (anti-rotation)', carry: 'Carry', add: 'Hip adductors', hflex: 'Hip flexors (below 90°)', balance: 'Single-leg balance' };
+const LOWER = ['squat', 'hinge', 'single', 'abd', 'add', 'hflex', 'balance'];
 const byId = Object.fromEntries(L.map(e => [e.id, e]));
 
 // Strength templates: [exerciseId] in execution order; PRI = trim priority (keep first)
+// v3 (Dec 7 2026): hip-focused. The hip block (glutes, abductors/external rotators, adductors, flexors below 90°,
+// single-leg control) comes first and is trimmed last; upper body is kept but trimmed first when time is short.
+// Rationale: symptomatic FAI shows weakness in adduction, flexion, external rotation and abduction, plus poorer
+// single-leg balance (Casartelli 2011; Freke 2016 BJSM review), and non-operative protocols (Personalised Hip
+// Therapy, FASHIoN) centre on hip/pelvic control and strengthening in the pain-free range.
+const HIP_FOCUS_NOTE = 'Hip-focused session: glutes, side-hip, adductors, hip flexors (kept below 90°) and single-leg control first — the muscle groups most often weak with FAI. Upper body comes last and is the first thing trimmed when time is short.';
 const TEMPLATES = {
-  A: { name: 'Strength A', ids: ['sit_to_stand_high', 'glute_bridge', 'machine_chest_press', 'seated_cable_row', 'standing_abd', 'calf_raise', 'forearm_plank'],
-       pri: ['sit_to_stand_high', 'glute_bridge', 'calf_raise', 'standing_abd', 'seated_cable_row', 'machine_chest_press', 'forearm_plank'] },
-  B: { name: 'Strength B', ids: ['step_up', 'db_rdl', 'lat_pulldown', 'machine_shoulder_press', 'machine_abd', 'sl_calf_raise', 'pallof_press', 'side_plank_knee'],
-       pri: ['step_up', 'db_rdl', 'sl_calf_raise', 'machine_abd', 'lat_pulldown', 'side_plank_knee', 'machine_shoulder_press', 'pallof_press'] },
+  A: { name: 'Strength A · hip focus', ids: ['glute_bridge', 'standing_abd', 'copenhagen_short', 'standing_hip_flex', 'sit_to_stand_high', 'calf_raise', 'seated_cable_row', 'machine_chest_press', 'forearm_plank'],
+       pri: ['glute_bridge', 'standing_abd', 'copenhagen_short', 'sit_to_stand_high', 'standing_hip_flex', 'calf_raise', 'seated_cable_row', 'forearm_plank', 'machine_chest_press'] },
+  B: { name: 'Strength B · hip focus', ids: ['sl_balance', 'step_up', 'db_rdl', 'clamshell', 'side_lying_add', 'sl_calf_raise', 'side_plank_knee', 'lat_pulldown', 'machine_shoulder_press'],
+       pri: ['step_up', 'clamshell', 'db_rdl', 'side_lying_add', 'sl_balance', 'sl_calf_raise', 'side_plank_knee', 'lat_pulldown', 'machine_shoulder_press'] },
   U: { name: 'Upper body + core (legs recovering)', ids: ['machine_chest_press', 'seated_cable_row', 'machine_shoulder_press', 'lat_pulldown', 'glute_bridge', 'side_lying_abd', 'dead_bug', 'pallof_press', 'side_plank_knee'],
        pri: ['machine_chest_press', 'seated_cable_row', 'lat_pulldown', 'machine_shoulder_press', 'dead_bug', 'pallof_press', 'glute_bridge', 'side_lying_abd', 'side_plank_knee'] },
 };
@@ -626,6 +644,7 @@ function generate(state, type, ctx) {
     const t = buildStrength(state, ctx, budget);
     items = t.items; template = t.template; title = ctx.location === 'hospital' ? 'Bodyweight strength (call day)' : (TEMPLATES[t.template] || {}).name || 'Strength';
     if (ctx.location === 'hospital') notes.push('Call day: optional, bodyweight only, effort ≤5/10. Skipping it is fine.');
+    if (t.template !== 'U' && ctx.hip !== 'red') notes.push(HIP_FOCUS_NOTE);
     if (ctx.legs) notes.push('Legs recovering: upper body and core at normal effort; legs get only light bodyweight hip-stabilizer work. No squats, step-ups, deadlifts or calf raises today.');
     if (t.circuit) { title = 'Express strength circuit'; notes.push('Circuit: move between exercises with ~20 s rest, rest 60 s between rounds.'); }
     const rem = budget - estMin(items);

@@ -230,4 +230,47 @@ t('v2.2: tired legs -> upper body + core, legs only light hip-stabilizer work', 
   }
   assert.equal(FE.coachReply(s, 'I ran 20 minutes yesterday', '2026-12-06').actions.length, 0, 'already logged');
 });
+// v3: hip-focused strength templates
+const HIPPATS = ['hinge', 'abd', 'add', 'hflex', 'balance', 'single', 'squat'];
+const UPPER = ['push', 'pull', 'vpull', 'vpush'];
+const SA = (() => { const s = clone(S0); s.sessions.xb = { id: 'xb', date: '2026-12-05', type: 'strength', template: 'B', status: 'completed', items: [] }; return s; })();
+t('v3: every library exercise in a template exists, and new patterns are LOWER-protected', () => {
+  for (const k of ['A', 'B', 'U']) for (const id of FE.TEMPLATES[k].ids.concat(FE.TEMPLATES[k].pri)) assert.ok(FE.byId[id], id);
+  for (const p of ['add', 'hflex', 'balance']) assert.ok(FE.PAT_NAME[p], p);
+});
+t('v3: A and B each train adductors or flexors plus abductors/ER, and hip work comes before upper body', () => {
+  for (const [st, tpl] of [[S0, 'B'], [SA, 'A']]) {
+    const w = FE.generate(st, 'strength', { date: '2026-12-07', location: 'gym', minutes: 45, hip: 'green' });
+    assert.equal(w.template, tpl);
+    const pats = w.items.filter(i => i.kind === 'ex').map(i => i.pat);
+    assert.ok(pats.includes('add'), tpl + ' adductors');
+    assert.ok(pats.includes('abd'), tpl + ' abductors/ER');
+    const lastHip = Math.max(...pats.map((p, i) => HIPPATS.includes(p) ? i : -1)), firstUp = pats.findIndex(p => UPPER.includes(p));
+    assert.ok(firstUp === -1 || lastHip < firstUp, tpl + ' order');
+    assert.ok(w.notes.some(n => /Hip-focused/.test(n)));
+  }
+});
+t('v3: short sessions keep the hip block and drop upper body first', () => {
+  for (const st of [S0, SA]) {
+    const w = FE.generate(st, 'strength', { date: '2026-12-07', location: 'gym', minutes: 20, hip: 'green' });
+    assert.ok(w.items.every(i => i.kind !== 'ex' || !UPPER.includes(i.pat)), w.template);
+    assert.ok(w.items.some(i => i.pat === 'add' || i.pat === 'abd'), w.template);
+  }
+});
+t('v3: no hip exercise above level 0 on amber; no lower-body hip work on red; hip flexion never above 90° cue', () => {
+  for (const st of [S0, SA]) for (const loc of ['gym', 'home', 'hospital']) {
+    const a = FE.generate(st, 'strength', { date: '2026-12-07', location: loc, minutes: 45, hip: 'amber' });
+    assert.ok(a.items.filter(i => i.kind === 'ex').every(i => FE.byId[i.exId].hip === 0), loc + ' amber');
+    const r = FE.generate(st, 'strength', { date: '2026-12-07', location: loc, minutes: 45, hip: 'red' });
+    assert.ok(r.items.every(i => i.kind !== 'ex' || !['add', 'hflex', 'balance', 'abd', 'hinge', 'squat', 'single'].includes(i.pat)), loc + ' red');
+  }
+  for (const e of FE.L.filter(x => x.pat === 'hflex')) assert.ok(/below hip/i.test(e.cue + e.hipNote), e.id);
+});
+t('v3: excluded Copenhagen is replaced by another adductor exercise', () => {
+  const s = clone(SA); s.exclusions = ['copenhagen_short'];
+  const w = FE.generate(s, 'strength', { date: '2026-12-07', location: 'home', minutes: 45, hip: 'green' });
+  const ids = w.items.map(i => i.exId);
+  assert.ok(!ids.includes('copenhagen_short'));
+  assert.ok(w.items.some(i => i.pat === 'add'));
+});
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
