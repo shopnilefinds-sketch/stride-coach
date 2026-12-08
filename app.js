@@ -141,6 +141,7 @@ function itemLine(it) {
       '<details class="more"><summary>How to</summary><p class="small">' + esc(it.cue) + '</p>' + (it.hipNote ? '<p class="hipn">Hip: ' + esc(it.hipNote) + '</p>' : '') +
       '<a class="small" href="' + esc(it.demo) + '" target="_blank" rel="noopener">Watch demonstrations ↗</a></details></div></li>';
   }
+  if (it.kind === 'intervals' && it.mode === 'free') return '<li><div><div class="row"><span class="nm sp">' + esc(it.name) + '</span><span class="dose">' + (it.totalMin || '–') + ' min</span></div></div></li>';
   if (it.kind === 'intervals') {
     return '<li><div><div class="row"><span class="nm sp">' + esc(it.name) + '</span><span class="dose">' + it.totalMin + ' min</span></div>' +
       '<div class="small">' + it.warmupMin + ' min brisk walk → <b>' + esc(it.label) + (it.shortened ? ' (shortened to ' + (it.mode === 'intervals' ? it.reps + ' reps' : it.jogMin + ' min') + ')' : '') + '</b> → ' + it.cooldownMin + ' min walk</div>' +
@@ -303,6 +304,9 @@ function itemCard(s, it, i, editing) {
     });
     h += '<div class="acts">' + (!it.skipped && !it.sets.every(x => x.done) ? '<button class="btn sm" data-act="allSets" data-i="' + i + '">✓ All sets</button>' : '') + (!it.skipped ? '<button class="btn sm" data-act="addSet" data-i="' + i + '">+ Set</button>' : '') + '<button class="btn sm" data-act="replace" data-i="' + i + '">Replace</button><button class="btn sm" data-act="skip" data-i="' + i + '">' + (it.skipped ? 'Unskip' : 'Skip') + '</button>' +
       '<a class="btn sm" style="display:grid;place-items:center;text-decoration:none;color:inherit" href="' + esc(it.demo || '#') + '" target="_blank" rel="noopener">Demo ↗</a><button class="btn sm" data-act="info" data-i="' + i + '">How to</button></div>';
+  } else if (it.kind === 'intervals' && it.mode === 'free') {
+    const L = it.log;
+    h += '<div class="grid2">' + fld(i, 'totalMin', 'Total minutes', L.totalMin) + fld(i, 'distance', 'Distance (mi)', L.distance) + fld(i, 'longestJogMin', 'Longest jog (min)', L.longestJogMin) + fld(i, 'jogDoneMin', 'Total jogging (min)', L.jogDoneMin) + fld(i, 'avgHR', 'Avg heart rate', L.avgHR) + '</div><p class="small muted" style="margin:6px 0 0">Longest jog equal to total minutes = jogged the whole time.</p>';
   } else if (it.kind === 'intervals') {
     const L = it.log;
     if (!editing && !it.skipped) h += intervalTimer(s, it, i);
@@ -418,9 +422,9 @@ function vProgress() {
     '<p class="small muted">Every session counts — short post-call sessions included. Minutes without a logged duration are estimated from the plan.</p></div>';
   // running
   const runs = list.filter(s => s.run);
-  const jogMin = runs.reduce((a, s) => a + (s.run.mode === 'intervals' ? (s.run.repsDone || 0) * (s.run.jogSec || 0) / 60 : (s.run.jogDoneMin || 0)), 0);
+  const jogMin = runs.reduce((a, s) => a + (s.run.mode === 'free' ? (+s.run.jogDoneMin || 0) : s.run.mode === 'intervals' ? (s.run.repsDone || 0) * (s.run.jogSec || 0) / 60 : (s.run.jogDoneMin || 0)), 0);
   const dist = runs.reduce((a, s) => a + (+s.run.distance || 0), 0);
-  const longest = runs.reduce((a, s) => Math.max(a, s.run.mode === 'intervals' ? ((s.run.repsDone || 0) > 0 ? (s.run.jogSec || 0) / 60 : 0) : (s.run.jogDoneMin || 0)), 0);
+  const longest = runs.reduce((a, s) => Math.max(a, s.run.mode === 'free' ? (+s.run.longestJogMin || 0) : s.run.mode === 'intervals' ? ((s.run.repsDone || 0) > 0 ? (s.run.jogSec || 0) / 60 : 0) : (s.run.jogDoneMin || 0)), 0);
   h += '<div class="card"><h3>Running</h3><div class="stat"><div><b>' + Math.round(jogMin) + '</b><span>min jogged</span></div><div><b>' + (dist ? dist.toFixed(1) : '0') + '</b><span>miles logged</span></div><div><b>' + (longest ? +longest.toFixed(1) : 0) + '</b><span>longest jog (min)</span></div></div><p class="small muted" style="margin-bottom:0">' + runs.length + ' run sessions. Cycling and elliptical count as cardio minutes, not running.</p></div>';
   // strength
   const ex = {};
@@ -472,6 +476,7 @@ function askCoach(text) {
 }
 function applyAction(a) {
   if (a.type === 'multi') { a.acts.forEach(applyAction); return; }
+  if (a.type === 'logPast' && a.quick) { openQuick(a.date, a.kind, a.run || {}, 'coach'); return; }
   if (a.type === 'logPast') { createPast(a.date, a.kind, null, a.mod, a.minutes); return; }
   if (a.type === 'todayMode') { const m = S.todayMode[a.date] = Object.assign({}, S.todayMode[a.date] || {}, a.patch); for (const k of Object.keys(m)) if (m[k] == null) delete m[k]; if (!Object.keys(m).length) delete S.todayMode[a.date]; }
   else if (a.type === 'range') { for (let k = 0; k < a.days; k++) { const d = D.add(a.from, k); S.days[d] = Object.assign({}, FE.dayInfo(S, d), S.days[d] || {}, a.patch); delete S.days[d].auto; } }
@@ -540,6 +545,8 @@ function renderSheet() {
     const v = sh.v || (sh.v = { date: today(), type: 'strength', location: 'gym' });
     h += '<h3>Log a past or extra workout</h3><label class="field"><span class="small muted">Date</span><input type="date" id="pDate" value="' + esc(v.date) + '"></label><div class="lbl">Type</div><div class="chips">' + ['run', 'strength', 'cardio', 'mobility'].map(k => '<button class="chip" data-act="pv" data-k="type" data-v="' + k + '" ' + pressed(v.type === k) + '>' + TYPE_NAME[k] + '</button>').join('') + '</div>' +
       '<div class="lbl">Where</div><div class="seg">' + Object.keys(LOCS).map(l => '<button data-act="pv" data-k="location" data-v="' + l + '" ' + pressed(v.location === l) + '>' + LOCS[l] + '</button>').join('') + '</div><button class="btn pri" style="margin-top:16px" data-act="pastCreate">Create and edit</button>';
+  } else if (sh.kind === 'quick') {
+    h += quickSheet(sh.v);
   } else if (sh.kind === 'hipcheck') {
     const m = sh.m;
     h += '<h3>Hip check</h3><label class="field"><span class="small muted">Date</span><input type="date" id="hcDate" value="' + esc(m.date) + '"></label><div class="lbl">Morning / current hip pain</div>' + scale('hc', m.pain, true) + '<div class="chips" style="margin-top:8px">' + FLAGS.map(x => '<button class="chip bad" data-act="hcflag" data-v="' + x + '" ' + pressed(m.flags.includes(x)) + '>' + x[0].toUpperCase() + x.slice(1) + '</button>').join('') + '</div><button class="btn pri" style="margin-top:14px" data-act="hcSave">Save</button>';
@@ -582,9 +589,72 @@ function markAllDone(items) {
   for (const i of items) {
     if (i.skipped) continue;
     if (i.kind === 'ex') i.sets.forEach(x => x.done = true);
-    else if (i.kind === 'intervals') { if (i.mode === 'intervals') i.log.repsDone = i.reps; else if (i.mode === 'continuous') i.log.jogDoneMin = i.jogMin; else i.log.finished = true; i.done = true; }
+    else if (i.kind === 'intervals') { if (i.mode === 'free') { i.done = true; continue; } if (i.mode === 'intervals') i.log.repsDone = i.reps; else if (i.mode === 'continuous') i.log.jogDoneMin = i.jogMin; else i.log.finished = true; i.done = true; }
     else i.done = true;
   }
+}
+/* one-screen log for a run (or walk) done on your own, prefilled from the coach */
+function openQuick(date, kind, R, from) {
+  R = R || {};
+  const v = { date: date || today(), kind: kind === 'walk' ? 'walk' : 'run', surface: R.surface || (S.settings.runModality === 'outdoor' ? 'outdoor' : 'treadmill'), minutes: R.minutes || null, distance: R.distance || null,
+    pattern: kind === 'walk' ? 'walk' : (R.pattern || null), longest: R.longest || null, jogMin: R.jogMin || null, rpe: R.rpe != null ? R.rpe : null, hipDuring: R.hipDuring != null ? R.hipDuring : null, hipAfter: null, flags: (R.flags || []).slice(), avgHR: R.avgHR || null, notes: '' };
+  openSheet({ kind: 'quick', v, from: from || 'workout' });
+}
+function qSync() {
+  const v = ui.sheet && ui.sheet.v; if (!v) return;
+  const n = id => { const e = $(id); if (!e) return undefined; const x = e.value.trim(); return x === '' ? null : (isNaN(+x) ? null : +x); };
+  const d = $('#qDate'); if (d && d.value) v.date = d.value;
+  for (const [id, k] of [['#qMin', 'minutes'], ['#qDist', 'distance'], ['#qLong', 'longest'], ['#qJog', 'jogMin'], ['#qHR', 'avgHR']]) { const x = n(id); if (x !== undefined) v[k] = x; }
+  const nt = $('#qNote'); if (nt) v.notes = nt.value.slice(0, 300);
+}
+function qScale(k, val) { let h = '<div class="scale hip">'; for (let i = 0; i <= 10; i++) h += '<button data-act="qscale" data-k="' + k + '" data-v="' + i + '" ' + pressed(val === i) + '>' + i + '</button>'; return h + '</div>'; }
+function qIn(id, label, v, mode) { return '<label class="field"><span class="small muted">' + label + '</span><input id="' + id + '" inputmode="' + (mode || 'decimal') + '" value="' + esc(v == null ? '' : v) + '"></label>'; }
+function quickSheet(v) {
+  const pace = v.minutes && v.distance ? FE.fmtPace(v.minutes / v.distance) : '';
+  let h = '<h3>Log a ' + (v.kind === 'walk' ? 'walk' : 'run') + '</h3><div class="grid2"><label class="field"><span class="small muted">Date</span><input type="date" id="qDate" value="' + esc(v.date) + '"></label>' + qIn('qMin', 'Total minutes', v.minutes, 'numeric') + '</div>';
+  h += '<div class="grid2" style="margin-top:10px">' + qIn('qDist', 'Distance (mi)', v.distance) + qIn('qHR', 'Avg heart rate (optional)', v.avgHR, 'numeric') + '</div>' + (pace ? '<p class="small muted" style="margin:6px 0 0">Pace ' + pace + '</p>' : '');
+  h += '<div class="lbl">Where</div><div class="seg">' + [['treadmill', 'Treadmill'], ['outdoor', 'Outdoors']].map(([k, n]) => '<button data-act="qv" data-k="surface" data-v="' + k + '" ' + pressed(v.surface === k) + '>' + n + '</button>').join('') + '</div>';
+  if (v.kind === 'run') {
+    h += '<div class="lbl">How much did you jog?</div><div class="seg">' + [['continuous', 'All jogging'], ['mixed', 'Jog + walk'], ['walk', 'Mostly walked']].map(([k, n]) => '<button data-act="qv" data-k="pattern" data-v="' + k + '" ' + pressed(v.pattern === k) + '>' + n + '</button>').join('') + '</div>';
+    if (v.pattern === 'mixed') h += '<div class="grid2" style="margin-top:10px">' + qIn('qLong', 'Longest jog without walking (min)', v.longest, 'numeric') + qIn('qJog', 'Total jogging (min, approx.)', v.jogMin, 'numeric') + '</div><p class="small muted" style="margin:6px 0 0">The longest jog is what decides whether this run counts toward your next stage. A rough estimate is fine; leave blank if you don\'t know (it still counts as a run).</p>';
+    if (v.pattern === 'walk') h += '<p class="small muted" style="margin:6px 0 0">Saved as a walk: counts as cardio, not as a run.</p>';
+  }
+  h += '<div class="lbl">Effort 0–10</div>' + qScale('rpe', v.rpe) + '<div class="lbl">Hip during (worst)</div>' + qScale('hipDuring', v.hipDuring) + '<div class="lbl">Hip now</div>' + qScale('hipAfter', v.hipAfter);
+  h += '<div class="chips" style="margin-top:8px">' + FLAGS.map(x => '<button class="chip bad" data-act="qflag" data-v="' + x + '" ' + pressed(v.flags.includes(x)) + '>' + x[0].toUpperCase() + x.slice(1) + '</button>').join('') + '</div>';
+  h += '<label class="field" style="margin-top:10px"><span class="small muted">Note (optional)</span><input id="qNote" value="' + esc(v.notes || '') + '"></label>';
+  return h + '<button class="btn pri" style="margin-top:14px" data-act="qSave">Save</button><button class="btn ghost" style="width:100%;margin-top:8px" data-act="close">Cancel</button>';
+}
+function freeRunOf(it) {
+  const L = it.log, tot = +L.totalMin || 0, cont = !!L.continuous && (L.longestJogMin == null || +L.longestJogMin >= tot);
+  return { stage: it.stage, mode: 'free', totalMin: tot || null, continuous: cont, jogDoneMin: L.jogDoneMin != null && L.jogDoneMin !== '' ? +L.jogDoneMin : (cont ? tot : null), longestJogMin: L.longestJogMin != null && L.longestJogMin !== '' ? +L.longestJogMin : (cont ? tot : null), distance: L.distance, avgHR: L.avgHR, jogSpeed: L.jogSpeed || null, walkSpeed: null, mod: it.mod, finished: true };
+}
+function saveQuick(v, from) {
+  const walk = v.kind === 'walk' || v.pattern === 'walk', mod = v.surface === 'outdoor' ? 'outdoor' : 'treadmill';
+  const base = { id: 's' + uid8(), date: v.date, planned: false, status: 'completed', startedAt: now(), endedAt: now(), elapsedMs: 0, durationMin: v.minutes, rpe: Math.max(0, Math.min(10, v.rpe)),
+    hip: { before: null, during: v.hipDuring, after: v.hipAfter != null ? v.hipAfter : v.hipDuring, flags: v.flags }, ctx: { location: v.surface === 'outdoor' ? 'outdoor' : 'gym', hip: 'green' }, notes: v.notes || '', logged: 'quick', updatedAt: now() };
+  let s;
+  if (walk) {
+    s = Object.assign(base, { type: 'cardio', title: 'Walk' + (v.surface === 'outdoor' ? ' (outdoors)' : ' (treadmill)'), items: [{ kind: 'cardio', mod: 'walk', name: 'Brisk walk', minutes: v.minutes, intensity: 'Logged walk', log: { minutes: v.minutes, resistance: null, distance: v.distance, avgHR: v.avgHR }, done: true }] });
+  } else {
+    const stage = FE.evalStage(S, v.date).stage, cont = v.pattern === 'continuous';
+    const it = { kind: 'intervals', mode: 'free', stage, mod, name: 'Run · self-paced (' + (mod === 'outdoor' ? 'outdoors' : 'treadmill') + ')', label: 'Self-paced run', totalMin: v.minutes, warmupMin: 0, cooldownMin: 0, speed: '', done: true,
+      log: { totalMin: v.minutes, distance: v.distance, longestJogMin: cont ? v.minutes : v.longest, jogDoneMin: cont ? v.minutes : v.jogMin, continuous: cont, avgHR: v.avgHR, jogSpeed: null } };
+    s = Object.assign(base, { type: 'run', title: 'Run · self-paced', items: [it] });
+    s.run = freeRunOf(it);
+  }
+  S.sessions[s.id] = s; save(); closeSheet();
+  const bits = [v.minutes + ' min', v.distance ? v.distance + ' mi' : null, v.distance ? FE.fmtPace(v.minutes / v.distance) : null, walk ? 'walk' : v.pattern === 'continuous' ? 'all jogging' : 'jog/walk' + (v.longest ? ', longest jog ' + v.longest + ' min' : ''), 'effort ' + v.rpe, 'hip ' + v.hipDuring + '/10'].filter(Boolean);
+  const lines = summaryLines(s).map(l => l.t);
+  if (s.run) {
+    const demo = FE.freeRunStage(s.run), cur = s.run.stage;
+    if (!demo && v.pattern === 'mixed') lines.unshift('Without the longest-jog time I can count this as a run but not toward the next stage. Edit it from Progress if you remember roughly.');
+    else if (demo && demo < cur) lines.unshift('Less jogging than your current stage (' + FE.STAGES[cur - 1].label + ') — still a useful run; your stage holds.');
+    else if (demo > cur) lines.unshift('You jogged more than your stage asks (' + FE.STAGES[cur - 1].label + '). It counts fully; progression still moves one stage at a time so the hip and tendons keep up.');
+  }
+  const two = FE.planTwoWeeks(S, today()).w1;
+  lines.push('This week: ' + (two.done.run || 0) + ' run' + ((two.done.run || 0) === 1 ? '' : 's') + ' done (target ' + two.targets.run + '); the remaining days are re-planned around it — see Schedule.');
+  S.coach.push({ role: 'co', text: 'Logged ' + (walk ? 'walk' : 'run') + ' on ' + (v.date === today() ? 'today' : D.label(v.date)) + ': ' + bits.join(' · ') + '.\n\n' + lines.join('\n\n'), at: now() });
+  save(); location.hash = 'coach'; render(); toast('Saved');
 }
 function createPast(date, type, location, mod, minutes) {
   const c = ctxFor(date), loc = location || (c.location === 'hospital' ? 'home' : c.location);
@@ -607,7 +677,8 @@ function finalize(s) {
   const strDone = s.items.filter(i => i.kind === 'ex' && !i.skipped && !i.warm && (i.sets || []).some(x => x.done)).length;
   const cardioDone = s.items.some(i => i.kind === 'cardio' && !i.skipped && (i.done || +(i.log && i.log.minutes)));
   let hasRun = false;
-  if (iv) {
+  if (iv && iv.mode === 'free') { s.run = freeRunOf(iv); hasRun = (s.run.totalMin || 0) > 0; if (!hasRun) delete s.run; }
+  else if (iv) {
     const L = iv.log; hasRun = (L.repsDone || 0) > 0 || (L.jogDoneMin || 0) > 0 || L.finished;
     s.run = { stage: iv.stage, mode: iv.mode, repsPlanned: iv.mode === 'intervals' ? iv.reps : null, repsFull: iv.repsFull || null, repsDone: L.repsDone || 0, jogSec: iv.jog || null, jogPlannedMin: iv.mode === 'continuous' ? iv.jogMin : null, jogDoneMin: +L.jogDoneMin || 0, finished: !!L.finished, event: !!iv.event, shortened: !!iv.shortened, mod: iv.mod, jogSpeed: L.jogSpeed, walkSpeed: L.walkSpeed, distance: L.distance, avgHR: L.avgHR };
     if (!hasRun) delete s.run;
@@ -738,8 +809,16 @@ document.addEventListener('click', e => {
     case 'confirmYes': { const r = ui.sheet.run; ui.sheet = null; r(); save(); render(); break; }
     case 'logPast': openSheet({ kind: 'past' }); break;
     case 'pv': ui.sheet.v[b.dataset.k] = b.dataset.v; renderSheet(); break;
+    case 'qv': { qSync(); const v = ui.sheet.v; v[b.dataset.k] = v[b.dataset.k] === b.dataset.v && b.dataset.k === 'pattern' ? null : b.dataset.v; renderSheet(); break; }
+    case 'qscale': { qSync(); ui.sheet.v[b.dataset.k] = +b.dataset.v; renderSheet(); break; }
+    case 'qflag': { qSync(); const v = ui.sheet.v, f = b.dataset.v; v.flags = v.flags.includes(f) ? v.flags.filter(x => x !== f) : v.flags.concat(f); renderSheet(); break; }
+    case 'qSave': { qSync(); const v = ui.sheet.v, miss = [];
+      if (!(v.minutes > 0)) miss.push('minutes'); if (v.kind === 'run' && !v.pattern) miss.push('how much you jogged'); if (v.rpe == null) miss.push('effort'); if (v.hipDuring == null) miss.push('hip');
+      if (miss.length) { toast('Add ' + miss.join(', ')); break; }
+      saveQuick(v, ui.sheet.from); break; }
     case 'pastCreate': {
       const v = ui.sheet.v; v.date = $('#pDate').value || t;
+      if (v.type === 'run') { openQuick(v.date, 'run', { surface: v.location === 'outdoor' ? 'outdoor' : 'treadmill' }, 'workout'); break; }
       createPast(v.date, v.type, v.location); save(); closeSheet(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break;
     }
     case 'setStage': openSheet({ kind: 'stage' }); break;
@@ -753,7 +832,7 @@ document.addEventListener('click', e => {
     case 'pasteImport': importText($('#pasteData').value); break;
     case 'resetAll': openSheet({ kind: 'confirm', title: 'Reset everything?', body: 'All workouts, schedule and settings on this device' + (cloud ? ' and in your synced copy' : '') + ' return to the starting state. Export a backup first if unsure.', yes: 'Reset', run: () => { const keepCoreAt = now(); S = FE.seedState(); S.coreAt = keepCoreAt; migrate(); for (const id of Object.keys(pushedSessionIds())) if (!S.sessions[id]) S.sessions[id] = { id, date: pushedSessionIds()[id], deleted: true, updatedAt: now() }; lastCore = ''; } }); break;
     case 'cq': askCoach(b.dataset.v); break;
-    case 'capply': { const m = S.coach[+b.dataset.k], ac = m.actions[+b.dataset.j]; applyAction(ac.act); m.resolved = true; if (ac.act.type === 'logPast') { S.coach.push({ role: 'co', text: 'Opened it for you — check the details, then Save.', at: now() }); save(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break; } S.coach.push({ role: 'co', text: 'Done — ' + ac.label.toLowerCase() + '. Today and Schedule are updated.', at: now() }); save(); render(); break; }
+    case 'capply': { const m = S.coach[+b.dataset.k], ac = m.actions[+b.dataset.j]; applyAction(ac.act); m.resolved = true; if (ac.act.type === 'logPast' && ac.act.quick) { save(); render(); break; } if (ac.act.type === 'logPast') { S.coach.push({ role: 'co', text: 'Opened it for you — check the details, then Save.', at: now() }); save(); location.hash = 'workout'; render(); toast('Adjust what you actually did, then Save'); break; } S.coach.push({ role: 'co', text: 'Done — ' + ac.label.toLowerCase() + '. Today and Schedule are updated.', at: now() }); save(); render(); break; }
     case 'cdismiss': S.coach[+b.dataset.k].resolved = true; save(); render(); break;
     case 'close': closeSheet(); render(); break;
   }

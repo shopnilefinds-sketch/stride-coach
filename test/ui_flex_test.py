@@ -8,6 +8,7 @@ def ok(name, cond, info=''):
 S = "window.__stride.S"
 async def day(pg, d, hash=''):
     await pg.evaluate(f"localStorage.setItem('fakeToday','{d}')"); await pg.goto(BASE+hash); await pg.reload(); await pg.wait_for_timeout(350)
+    await pg.evaluate(f"if (window.__STRIDE_TODAY !== '{d}') {{ window.__STRIDE_TODAY = '{d}'; window.__stride.render(); }}")
 async def coach(pg, msg):
     await pg.goto(BASE+'#coach'); await pg.wait_for_timeout(200)
     await pg.fill('#cin', msg); await pg.press('#cin', 'Enter'); await pg.wait_for_timeout(250)
@@ -90,15 +91,17 @@ async def main():
         await day(pg, '2026-12-12')
         m = await coach(pg, 'I ran 25 minutes yesterday')
         await pg.click('[data-act=capply][data-j="0"]'); await pg.wait_for_timeout(250)
-        ok('Log-it opens the editor', '#workout' in pg.url and 'Save changes' in await pg.inner_text('main'))
-        await pg.click('[data-act=doneEdit]'); await pg.wait_for_timeout(200)
+        ok('Log-it opens the one-screen run log (v4)', 'Log a run' in await pg.inner_text('#sheet') and await pg.input_value('#qMin') == '25')
+        await pg.click('[data-act=qv][data-v=mixed]'); await pg.fill('#qLong', '1'); await pg.fill('#qJog', '8')
+        await pg.click('[data-act=qscale][data-k=rpe][data-v="4"]'); await pg.click('[data-act=qscale][data-k=hipDuring][data-v="1"]'); await pg.click('[data-act=qSave]'); await pg.wait_for_timeout(250)
         s = await pg.evaluate(f"Object.values({S}.sessions).filter(s=>s.date==='2026-12-11' && !s.deleted)[0]")
-        ok('Past run counts as a run (bug fixed)', s and s['type']=='run' and s['run']['repsDone']>0 and s['durationMin']==25, str(s and s.get('run')))
-        # past log from the sheet also counts
+        ok('Past run counts as a run (bug fixed)', s and s['type']=='run' and s['run']['jogDoneMin']==8 and s['durationMin']==25, str(s and s.get('run')))
+        # past log from the Workout tab also counts
         await pg.goto(BASE+'#workout'); await pg.wait_for_timeout(150)
-        await pg.click('[data-act=logPast]'); await pg.click('[data-act=pv][data-k=type][data-v=run]'); await pg.fill('#pDate','2026-12-09'); await pg.click('[data-act=pastCreate]'); await pg.click('[data-act=doneEdit]'); await pg.wait_for_timeout(150)
+        await pg.click('[data-act=logPast]'); await pg.click('[data-act=pv][data-k=type][data-v=run]'); await pg.fill('#pDate','2026-12-09'); await pg.click('[data-act=pastCreate]'); await pg.wait_for_timeout(150)
+        await pg.fill('#qMin', '20'); await pg.click('[data-act=qv][data-v=continuous]'); await pg.click('[data-act=qscale][data-k=rpe][data-v="5"]'); await pg.click('[data-act=qscale][data-k=hipDuring][data-v="0"]'); await pg.click('[data-act=qSave]'); await pg.wait_for_timeout(150)
         s = await pg.evaluate(f"Object.values({S}.sessions).filter(s=>s.date==='2026-12-09' && !s.deleted && s.run)[0]")
-        ok('"Log a past workout" run counts as a run', s and s['run']['repsDone']>0)
+        ok('"Log a past workout" run counts as a run', s and s['run'].get('totalMin')==20)
         # --- Journey 6: 5K at whatever stage, race window + progress outlook
         await day(pg, '2027-01-24')
         txt = await pg.inner_text('main')

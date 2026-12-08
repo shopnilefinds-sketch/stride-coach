@@ -1,0 +1,48 @@
+# v4 journey: tell the coach about a run -> one-screen log -> plan updates. Runs from file:// (no server).
+import asyncio, os, sys
+from playwright.async_api import async_playwright
+BASE = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'index.html'))
+res = []; errs = []
+def ok(n, c, i=''): res.append(c); print(('ok  ' if c else 'FAIL'), n, i)
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, color_scheme='dark', is_mobile=True, has_touch=True)
+        await ctx.add_init_script("window.__STRIDE_TODAY = localStorage.getItem('fakeToday') || undefined;")
+        pg = await ctx.new_page()
+        pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(BASE); await pg.evaluate("localStorage.setItem('fakeToday','2026-12-07')"); await pg.reload(); await pg.wait_for_timeout(500)
+        await pg.goto(BASE + '#coach'); await pg.wait_for_timeout(300)
+        await pg.fill('#cin', 'I already did 22 minutes of running, I did 1.2 miles, and the pace whatever'); await pg.press('#cin', 'Enter'); await pg.wait_for_timeout(300)
+        txt = await pg.inner_text('main'); ok('coach understood the run', '22 min, 1.2 mi' in txt and '18:20/mi' in txt, txt[-500:].replace('\n', ' | '))
+        await pg.screenshot(path='shots/v4_01_coach.png', full_page=True)
+        await pg.click('[data-act=capply] >> text=Log it'); await pg.wait_for_timeout(300)
+        sh = await pg.inner_text('#sheet'); ok('one-screen log sheet opened', 'Log a run' in sh)
+        ok('prefilled minutes/distance', await pg.input_value('#qMin') == '22' and await pg.input_value('#qDist') == '1.2')
+        await pg.click('[data-act=qSave]'); await pg.wait_for_timeout(200)
+        n = await pg.evaluate("Object.values(window.__stride.S.sessions).filter(s=>s.date==='2026-12-07'&&s.status==='completed').length"); ok('save blocked until effort/hip/jog given', n == 0)
+        await pg.click('[data-act=qv][data-v=mixed]'); await pg.wait_for_timeout(100)
+        ok('typed values survive a tap', await pg.input_value('#qMin') == '22')
+        await pg.fill('#qLong', '2'); await pg.fill('#qJog', '12')
+        await pg.click('[data-act=qscale][data-k=rpe][data-v="5"]'); await pg.click('[data-act=qscale][data-k=hipDuring][data-v="0"]'); await pg.click('[data-act=qscale][data-k=hipAfter][data-v="0"]')
+        ok('longest jog kept after scale taps', await pg.input_value('#qLong') == '2')
+        await pg.screenshot(path='shots/v4_02_sheet.png', full_page=False)
+        await pg.click('[data-act=qSave]'); await pg.wait_for_timeout(400)
+        s = await pg.evaluate("Object.values(window.__stride.S.sessions).find(s=>s.date==='2026-12-07'&&s.status==='completed'&&s.run)")
+        ok('run saved as completed self-paced run', s and s['run']['mode'] == 'free' and s['run']['totalMin'] == 22 and s['run']['longestJogMin'] == 2 and s['rpe'] == 5, str(s and s['run']))
+        txt = await pg.inner_text('main'); ok('coach confirms + reports week', 'Logged run on today' in txt and 'This week:' in txt, txt[-600:].replace('\n', ' | '))
+        await pg.screenshot(path='shots/v4_03_confirm.png', full_page=True)
+        await pg.goto(BASE + '#today'); await pg.wait_for_timeout(300); txt = await pg.inner_text('main')
+        ok('Today shows trained', 'Done today' in txt or 'done' in txt.lower(), txt[:250].replace('\n', ' | '))
+        tomorrow = await pg.evaluate("FE.planTwoWeeks(window.__stride.S,'2026-12-07').plan['2026-12-08'].type"); ok('no run planned tomorrow', tomorrow not in ('run', 'combo'), tomorrow)
+        await pg.goto(BASE + '#progress'); await pg.wait_for_timeout(300); txt = await pg.inner_text('main'); ok('progress counts miles', '1.2' in txt)
+        # Workout tab path: past run -> same sheet
+        await pg.goto(BASE + '#workout'); await pg.wait_for_timeout(200); await pg.click('[data-act=logPast]'); await pg.click('[data-act=pv][data-k=type][data-v=run]'); await pg.click('[data-act=pastCreate]'); await pg.wait_for_timeout(200)
+        ok('Workout tab past-run uses the same sheet', 'Log a run' in await pg.inner_text('#sheet'))
+        # next morning
+        await pg.evaluate("localStorage.setItem('fakeToday','2026-12-08')"); await pg.goto(BASE + '#today'); await pg.reload(); await pg.wait_for_timeout(400)
+        txt = await pg.inner_text('main'); ok('next morning asks hip check', 'hip check' in txt.lower(), txt[:300].replace('\n', ' | '))
+        ok('no JS errors', not errs, str(errs[:3]))
+        await b.close()
+asyncio.run(main()); print(sum(res), 'passed,', len(res) - sum(res), 'failed'); sys.exit(0 if all(res) else 1)

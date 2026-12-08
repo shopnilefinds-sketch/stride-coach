@@ -238,11 +238,26 @@ const HIP_COPY = {
 /* ---------------- run stage evaluation (event-sourced from logs) ---------------- */
 function runSessions(state) { return completed(state).filter(s => s.type === 'run' || s.type === 'combo').filter(s => s.run); }
 function morningAfter(state, s) { return (state.checks || {})[D.add(s.date, 1)] || null; }
-function judgeRun(state, s, next) {
+// Self-paced run logged after the fact ("I ran 22 min, 1.2 mi"): the highest stage whose longest
+// jog bout AND total jogging it matched. 0 = jog/walk split unknown, so it can't prove a stage.
+function freeJog(r) {
+  const tot = +r.totalMin || 0;
+  const longest = r.longestJogMin != null && r.longestJogMin !== '' ? +r.longestJogMin : (r.continuous ? (+r.jogDoneMin || tot) : null);
+  const total = r.jogDoneMin != null && r.jogDoneMin !== '' && +r.jogDoneMin > 0 ? +r.jogDoneMin : (r.continuous ? tot : null);
+  return { longest, total };
+}
+function freeRunStage(r) {
+  const j = freeJog(r); if (!j.longest || !j.total) return 0;
+  let n = 0;
+  for (const st of STAGES) { if (st.mode === '5k') break; const bout = st.jog / 60, tot = st.mode === 'intervals' ? bout * st.reps : bout; if (j.longest >= bout && Math.max(j.total, j.longest) >= tot) n = st.n; }
+  return n;
+}
+function judgeRun(state, s, next, curStage) {
   const r = s.run, h = s.hip || {};
+  const free = r.mode === 'free', demo = free ? freeRunStage(r) : 0, at = curStage || r.stage || 1;
   const planned = r.mode === 'intervals' ? r.repsPlanned : r.mode === 'continuous' ? r.jogPlannedMin : 1;
   const done = r.mode === 'intervals' ? (r.repsDone || 0) : r.mode === 'continuous' ? (r.jogDoneMin || 0) : (r.finished ? 1 : 0);
-  const completion = planned ? done / planned : 0;
+  const completion = free ? (demo ? Math.min(1, demo / at) : 0) : planned ? done / planned : 0;
   const before = h.before != null ? h.before : hipBaseline(state);
   const m = morningAfter(state, s);
   const flags = (h.flags || []).length || (m && (m.flags || []).length);
@@ -251,11 +266,13 @@ function judgeRun(state, s, next) {
   if ((h.during || 0) >= 4 || (h.after || 0) >= 4) reasons.push('hip pain ≥4/10');
   if (m && m.pain != null && m.pain >= before + 2) reasons.push('next-morning hip worse');
   if (s.rpe != null && s.rpe >= 8) reasons.push('effort ≥8/10');
-  if (completion < 0.7 && !r.event) reasons.push('completed <70% of the jogging');
+  if (completion < 0.7 && !r.event && !free) reasons.push('completed <70% of the jogging');
   if (reasons.length) return { outcome: 'regress', reasons, completion };
   if (r.event) return r.finished ? { outcome: 'hold', reasons: ['5K completed — event run, stage unchanged'], completion: 1 } : { outcome: 'hold', reasons: ['5K not finished — no penalty'], completion };
   const q = [];
-  if (completion < 1) q.push('not all jogging completed');
+  if (free && !demo) q.push('jog/walk split not logged');
+  else if (free && demo < at) q.push('less jogging than your current stage');
+  else if (!free && completion < 1) q.push('not all jogging completed');
   if (s.run.shortened) q.push('shortened session');
   if (s.rpe == null) q.push('effort not logged');
   else if (s.rpe > 6) q.push('effort above 6/10');
@@ -280,8 +297,8 @@ function evalStage(state, today) {
       if (gap >= 21) { stage = Math.max(1, stage - 2); wins = 0; log.push({ date: s.date, note: gap + '-day break: stepped back 2 stages' }); }
       else if (gap >= 10) { stage = Math.max(1, stage - 1); wins = 0; log.push({ date: s.date, note: gap + '-day break: stepped back 1 stage' }); }
     }
-    const j = judgeRun(state, s, runs[i + 1]);
-    const easier = (s.run.stage || stage) < stage;
+    const j = judgeRun(state, s, runs[i + 1], stage);
+    const easier = s.run.mode === 'free' ? false : (s.run.stage || stage) < stage;
     if (j.outcome === 'regress') { stage = Math.max(1, stage - 1); wins = 0; }
     else if (j.outcome === 'qualify' && !easier) {
       wins++;
@@ -769,12 +786,14 @@ function parseCoach(text) {
     I.missed = true; const d = t.match(/(?:missed|skipped)\s+(?:my\s+)?(?:last\s+)?(\d+|one|two|three|four|five|a)\s/); if (d) I.missedN = NUMW[d[1]] || +d[1];
   }
   // logging something already done (past tense)
-  const past = /\bhad (?:a |my )?\w+ planned\b/.test(t) ? null : t.match(/\bi (?:just |already |also )?(ran(?! (?:out|late|into|over|behind|around|errands|short))|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|\b(?:i |already )(?:just )?(?:did|finished|completed|had) (?:a |my |some |an |the )?(?:(\d{1,3}) ?(?:-| )?min(?:ute)?s? (?:of )?)?(run|jog|workout|strength|weights|lift|bike|cycling|spin|cardio|elliptical|walk|mobility|stretch(?:ing)?|session)\b/);
+  const past = /\bhad (?:a |my )?\w+ planned\b/.test(t) ? null : (t.match(/(?:\bi |^\s*)(?:just |already |also )?(ran(?! (?:out|late|into|over|behind|around|errands|short))|jogged|biked|cycled|rode|walked|lifted|stretched|swam)\b|(?:\b(?:i |already |just )|^\s*)(?:just |already )?(?:did|done|finished|completed|had|logged|got in|went for|went on) (?:a |my |some |an |the |today'?s )?(?:(\d{1,3}(?:\.\d)?) ?(?:-| )?(?:min(?:ute)?s?|mi(?:les?)?|km) (?:of |worth of )?)?(run(?:ning)?|jog(?:ging)?|workout|strength|weights|lift|bike|biking|cycling|spin|cardio|elliptical|walk(?:ing)?|mobility|stretch(?:ing)?|session)\b/) || t.match(/\b(?:i |already |just )(?:just |already )?(?:did|finished|completed|got in|went) [^.?!]{0,40}?\b(running|jogging|run|jog)\b/) || t.match(/\bjust (?:got back|came back|back) from (?:a |my )?(run|jog|walk)\b/));
   if (past && /\b(?:because|since|as|after|from)\s+(?:i\s+)?(?:just\s+|already\s+)?$/.test(t.slice(Math.max(0, past.index - 16), past.index + (t.slice(past.index, past.index + 2) === 'i ' ? 0 : 0)) + ' ') ) I.pastReason = true;
   if (past && !I.missed && !I.pastReason) {
     const w = past[1] || past[3];
-    I.logPast = /ran|jog|run/.test(w) ? 'run' : /bik|cycl|rode|spin/.test(w) ? 'bike' : /ellip/.test(w) ? 'elliptical' : /walk/.test(w) ? 'walk' : /lift|strength|weight/.test(w) ? 'strength' : /stretch|mobil/.test(w) ? 'mobility' : /cardio/.test(w) ? 'bike' : /swam/.test(w) ? 'cardio' : 'strength';
+    I.logPast = /ran|jog|run/.test(w || '') ? 'run' : /bik|cycl|rode|spin/.test(w) ? 'bike' : /ellip/.test(w) ? 'elliptical' : /walk/.test(w) ? 'walk' : /lift|strength|weight/.test(w) ? 'strength' : /stretch|mobil/.test(w) ? 'mobility' : /cardio/.test(w) ? 'bike' : /swam/.test(w) ? 'cardio' : 'strength';
   }
+  if (!I.logPast && !I.missed && /(?:\b(?:i |already |just )|^\s*)(?:just |already )?(?:did|ran|covered|finished|completed|went)\b[^.?!]{0,30}?\d+(?:\.\d+)?\s*(?:mi\b|miles?\b|km\b)/.test(t)) I.logPast = 'run';
+  if (I.logPast === 'run' || I.logPast === 'walk') I.run = parseRunDetails(t, I);
   // session requests
   if (/(?:can't|cannot|can not|won't|don't want to|do not want to|don't feel like|do not feel like|not in the mood (?:to|for)|rather not|not going to|not gonna|not able to|unable to|shouldn't|no)\s+(?:go for a |do a |do my |do any |a |)(?:run|jog|running|jogging)\b|\bskip (?:my |the |today'?s |this )?run\b/.test(t)) I.noRun = true;
   const tw = t.replace(/\binstead of (?:a |my |the |going for a )?\w+/g, ' ');
@@ -795,6 +814,43 @@ function parseCoach(text) {
   if (/tomorrow/.test(t)) I.tomorrow = true;
   return I;
 }
+function parseRunDetails(t, I) {
+  const R = {};
+  // total minutes, ignoring a pace written as "18 minutes per mile"
+  const mre = /(\d{1,3})\s*(?:-|\s)?\s*(?:min|mins|minutes?)\b(?!\s*(?:per|\/|a)\s*(?:mi|mile|km))/g; let m;
+  while ((m = mre.exec(t))) { const pre = t.slice(Math.max(0, m.index - 30), m.index); if (/longest\D{0,14}$|jogg?ed (?:for )?(?:about |around |~)?$/.test(pre) || /^\s*(?:-|\s)?\s*(?:min|mins|minutes?)\s+(?:of\s+jog(?:ging)?|jogging)\b/.test(t.slice(m.index + m[1].length))) continue; R.minutes = +m[1]; break; }
+  const hm = t.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/); if (hm) R.minutes = Math.round(+hm[1] * 60) + (R.minutes && !/hours?\s+(?:and\s+)?\d/.test(t) ? 0 : (R.minutes || 0));
+  if (!R.minutes && /\bhalf an hour\b/.test(t)) R.minutes = 30;
+  const mi = t.match(/(\d+(?:\.\d+)?)\s*(?:mi\b|miles?\b)/), km = t.match(/(\d+(?:\.\d+)?)\s*(?:km\b|kilomet(?:er|re)s?\b)/);
+  if (mi) R.distance = +mi[1]; else if (km) R.distance = Math.round(+km[1] * 0.621371 * 100) / 100;
+  else if (/\b(?:ran|did|finished|completed) (?:a |my |the )?5k\b/.test(t)) R.distance = 3.1;
+  const pc = t.match(/(\d{1,2})[:'](\d{2})\s*(?:min(?:utes?)?\s*)?(?:\/|per|a)\s*(mi|mile|km)/) || t.match(/\bpace (?:of |was |about |around |~|at )*(\d{1,2})(?:[:'.](\d{2}))?(?:\s*(?:min(?:utes?)?)?\s*(?:\/|per|a)\s*(mi|mile|km))?/) || t.match(/(\d{1,2})\s*(?:min(?:utes?)?)\s*(?:\/|per|a)\s*(mi|mile|km)/);
+  if (pc) { let p = +pc[1] + (pc[2] && /^\d{2}$/.test(pc[2]) ? +pc[2] / 60 : 0); if (/km/.test(pc[3] || '')) p = p / 0.621371; if (p >= 6 && p <= 30) R.paceMin = Math.round(p * 100) / 100; }
+  const sp = t.match(/(\d+(?:\.\d+)?)\s*mph\b/); if (sp) R.mph = +sp[1];
+  if (!R.distance && R.minutes && R.paceMin) R.distance = Math.round(R.minutes / R.paceMin * 100) / 100;
+  if (!R.minutes && R.distance && R.paceMin) R.minutes = Math.round(R.distance * R.paceMin);
+  if (!R.paceMin && R.distance && R.minutes) R.paceMin = Math.round(R.minutes / R.distance * 100) / 100;
+  if (!R.paceMin && R.mph) R.paceMin = Math.round(60 / R.mph * 100) / 100;
+  const ef = t.match(/\b(?:effort|rpe|exertion|intensity)\b[^\d]{0,14}(\d{1,2})(?!\s*(?:min|mi|km))/) || t.match(/(\d{1,2})\s*(?:\/|out of)\s*10\s*(?:effort|rpe|exertion)/);
+  if (ef && +ef[1] <= 10) R.rpe = +ef[1];
+  else if (/\b(?:felt |was |pretty |very |really |quite )(?:easy|comfortable)\b/.test(t)) R.rpeHint = 'easy';
+  else if (/\b(?:felt |was |pretty |very |really |quite )(?:hard|tough|difficult|exhausting)\b/.test(t)) R.rpeHint = 'hard';
+  if (I.hipOkPain != null) R.hipDuring = I.hipOkPain;
+  else if (I.hipPain != null) R.hipDuring = I.hipPain;
+  else if (/\bno (?:hip|groin) (?:pain|issues?|problems?)|hip (?:is |was |felt |feels |pain is )?(?:fine|good|great|ok|okay|perfect)\b|hip (?:doesn'?t|does not|didn'?t) hurt/.test(t)) R.hipDuring = 0;
+  if (I.flags && I.flags.length) R.flags = I.flags.slice();
+  if (/without (?:stopping|walking|a break|breaks)|non-?stop|continuous(?:ly)?|\bstraight\b|whole (?:time|way)|all the way|no walk(?:ing)?(?: breaks?)?\b|never walked|didn'?t (?:stop|walk)/.test(t)) R.pattern = 'continuous';
+  else if (/walk(?:ing)? breaks?|run[- \/]?walk|jog[- \/]?walk|with (?:some )?walking|walked (?:some|part|a bit|in between)|\bintervals?\b|\bmix(?:ed)?\b|on and off|stopped to walk/.test(t)) R.pattern = 'mixed';
+  else if (/mostly walk|walked most|mainly walk/.test(t)) R.pattern = 'walk';
+  const lg = t.match(/longest (?:jog|run|stretch|bout|block)[^\d]{0,14}(\d{1,2})/) || t.match(/(\d{1,2})\s*min(?:ute)?s? (?:straight|continuous(?:ly)?|without stopping|non-?stop)/);
+  if (lg && (!R.minutes || +lg[1] < R.minutes)) { R.longest = +lg[1]; if (R.pattern !== 'walk') R.pattern = R.pattern === 'continuous' && R.longest < (R.minutes || 0) ? 'mixed' : (R.pattern || 'mixed'); }
+  const jg = t.match(/\bjogg?ed (?:for )?(?:about |around |~)?(\d{1,2})\s*min/) || t.match(/(\d{1,2})\s*min(?:ute)?s? (?:of )?jogging\b/);
+  if (jg && R.minutes && +jg[1] < R.minutes) { R.jogMin = +jg[1]; if (!R.pattern) R.pattern = 'mixed'; }
+  if (/treadmill/.test(t)) R.surface = 'treadmill'; else if (/\b(?:outside|outdoors?|park|track|street|road|neighbou?rhood|trail|beach)\b/.test(t)) R.surface = 'outdoor';
+  if (/avg (?:hr|heart rate)|heart rate|\bhr\b|bpm/.test(t)) { const hr = t.match(/(\d{2,3})\s*bpm/) || t.match(/(?:hr|heart rate)[^\d]{0,12}(\d{2,3})/); if (hr && +hr[1] >= 60 && +hr[1] <= 200) R.avgHR = +hr[1]; }
+  return R;
+}
+function fmtPace(p) { if (!p) return ''; let m = Math.floor(p), sec = Math.round((p - m) * 60); if (sec === 60) { m++; sec = 0; } return m + ':' + String(sec).padStart(2, '0') + '/mi'; }
 function callDate(w, today) {
   if (!w || w === 'tonight' || w === 'today') return today;
   if (w === 'tomorrow') return D.add(today, 1);
@@ -974,8 +1030,20 @@ function coachReply(state, text, today) {
     const already = completed(state).some(s => s.date === pd && (type === 'run' ? !!s.run : sessionKind(s) === type));
     if (already) { out.push('That ' + KIND[type] + ' on ' + (pd === today ? 'today' : D.label(pd)) + ' is already in your log.'); }
     else {
-    out.push('Let\'s log it: ' + KIND[type] + (mod ? ' (' + mod + ')' : '') + ' on ' + (pd === today ? 'today' : D.label(pd)) + (I.minutes ? ', ' + I.minutes + ' min' : '') + '. Tap below — it opens prefilled so you can confirm ' + (type === 'run' ? 'how much you jogged, effort and hip (that decides whether it counts toward the next stage).' : 'the details and effort.'));
+    if (type === 'run' || (I.logPast === 'walk' && I.run && I.run.distance)) {
+      const R = I.run || {}; const ev = evalStage(state, pd), st = STAGES[ev.stage - 1];
+      const bits = [R.minutes ? R.minutes + ' min' : null, R.distance ? R.distance + ' mi' : null, R.paceMin ? fmtPace(R.paceMin) + (R.mph ? '' : ' (~' + (Math.round(600 / R.paceMin) / 10) + ' mph)') : null].filter(Boolean);
+      const lines = ['Got it — ' + (I.logPast === 'walk' ? 'walk' : 'run') + ' on ' + (pd === today ? 'today' : D.label(pd)) + (bits.length ? ': ' + bits.join(', ') : '') + '.'];
+      if (I.logPast !== 'walk' && R.paceMin && R.paceMin >= 15 && R.pattern !== 'walk') lines.push('That average pace is brisk-walking speed, so this was most likely a jog/walk mix rather than continuous jogging — that\'s fine, and exactly what this phase calls for.');
+      if (R.pattern === 'continuous' && R.minutes && st.mode !== '5k' && R.minutes >= 2 * Math.max(1, st.jog / 60) && R.minutes >= 8) lines.push('If you really jogged all ' + R.minutes + ' min without walking, that is far beyond your current stage (' + st.label + '). It counts as a strong run, but I still move you up one stage at a time: tendons, bone and the hip adapt slower than heart and lungs, and that gap is where returning runners at 55 get hurt.');
+      const need = []; if (!R.pattern) need.push('how much was jogging vs walking'); if (R.rpe == null) need.push('effort'); if (R.hipDuring == null) need.push('hip');
+      lines.push('Tap Log it — one screen, prefilled' + (need.length ? '; just add ' + need.join(', ') : '') + ', then Save. ' + (I.logPast === 'walk' ? 'It counts as cardio.' : 'It counts as one of this week\'s runs, and if the jogging matches your stage with effort ≤6 and a quiet hip, it counts toward the next stage. The rest of the week re-plans around it (no run tomorrow).'));
+      out.push(lines.join(' '));
+      actions.unshift({ label: 'Log it', act: { type: 'logPast', date: pd, kind: I.logPast === 'walk' ? 'walk' : 'run', quick: true, minutes: (I.run && I.run.minutes) || I.minutes || null, run: Object.assign({}, R, { minutes: R.minutes || I.minutes || null }) } });
+    } else {
+    out.push('Let\'s log it: ' + KIND[type] + (mod ? ' (' + mod + ')' : '') + ' on ' + (pd === today ? 'today' : D.label(pd)) + (I.minutes ? ', ' + I.minutes + ' min' : '') + '. Tap below — it opens prefilled so you can confirm the details and effort.');
     actions.unshift({ label: 'Log it', act: { type: 'logPast', date: pd, kind: type, mod, minutes: I.minutes || null } });
+    }
     }
   }
   if (I.travel) {
@@ -1011,7 +1079,7 @@ function coachReply(state, text, today) {
     const w = previewDay(sim, date, today);
     const tp = (planTwoWeeks(sim, today).plan[date] || {}).type;
     if (I.today || any) out.push((date === today ? 'Today' : D.label(date)) + ': ' + w.title + ' (~' + w.est + ' min). ' + w.items.filter(i => !i.warm).slice(0, 6).map(i => i.kind === 'intervals' ? i.label : i.name).join(' · ') + (tp === 'done' && !(sim.todayMode[date] || {}).sessionType ? ' — you already trained today; this is optional.' : ''));
-    else out.push('I can change today\'s session, your schedule and your logs. Try: “I want to run today”, “My call was cancelled, I\'m off”, “On call last night, 20 minutes”, “I\'d rather bike”, “I ran 25 minutes yesterday”, “Can\'t get to the gym”, “Hip is sore 3/10”, “Traveling 3 days”, “Am I on track for the 5K?”');
+    else out.push('I can change today\'s session, your schedule and your logs. Try: “I want to run today”, “My call was cancelled, I\'m off”, “On call last night, 20 minutes”, “I\'d rather bike”, “I ran 22 min, 1.2 miles, jog/walk, effort 5, hip fine”, “Can\'t get to the gym”, “Hip is sore 3/10”, “Traveling 3 days”, “Am I on track for the 5K?”');
     if ((I.today || any) && !I.want && w.type !== 'run' && dayInfo(sim, date).status === 'postcall' && hipStatus(state, date).level === 'green' && !tm.hip) out.push('Feeling up to a run? An easy post-call run/walk is fine — tell me “I want to run today” or pick it under Alternatives on Today.');
   }
   return { text: out.join('\n\n'), actions, intents: I };
@@ -1046,6 +1114,6 @@ function seedState() {
 const API = { seedState, D, PROGRAM, STAGES, L, byId, CARDIO, MOBILITY, AVOID, PAT_NAME, TEMPLATES, DEFAULT_PATTERN, HIP_COPY,
   programWeek, stageCap, equipFor, sessionsList, completed, lastPerformance, loadSuggestion, hipEntries, hipBaseline, hipStatus,
   evalStage, judgeRun, readiness, dayInfo, planWeek, planTwoWeeks, generate, alternatives, estMin, parseCoach, coachReply, countsOf, sessionKind,
-  goalOutlook, fiveKWindow, fiveKInfo, ctxOf, previewDay };
+  goalOutlook, fiveKWindow, fiveKInfo, ctxOf, previewDay, freeRunStage, freeJog, parseRunDetails, fmtPace };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.FE = API;
 })(typeof window !== 'undefined' ? window : globalThis);
