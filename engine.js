@@ -17,7 +17,7 @@ const D = {
 };
 
 /* ---------------- program ---------------- */
-const PROGRAM = { start: '2026-12-01', race: '2027-01-31', weeks: 9 };
+const PROGRAM = { start: '2026-12-01', race: '2027-01-30', weeks: 9 };
 
 // Run progression. Stages follow the user's provisional framework; stage 7 (20 min continuous) is inserted
 // because jumping from 2x12 min to 25-30 min continuous is a ~doubling of the longest bout.

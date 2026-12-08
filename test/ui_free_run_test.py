@@ -41,7 +41,7 @@ async def main():
         await pg.goto(BASE + '#workout'); await pg.wait_for_timeout(200); await pg.click('[data-act=logPast]'); await pg.click('[data-act=pv][data-k=type][data-v=run]'); await pg.click('[data-act=pastCreate]'); await pg.wait_for_timeout(200)
         ok('Workout tab past-run uses the same sheet', 'Log a run' in await pg.inner_text('#sheet'))
         # next morning
-        await pg.evaluate("localStorage.setItem('fakeToday','2026-12-08')"); await pg.goto(BASE + '#today'); await pg.reload(); await pg.wait_for_timeout(400)
+        await pg.goto(BASE + '#today'); await pg.wait_for_timeout(200); await pg.evaluate("window.__STRIDE_TODAY='2026-12-08'; window.__stride.render()"); await pg.wait_for_timeout(300)
         txt = await pg.inner_text('main'); ok('next morning asks hip check', 'hip check' in txt.lower(), txt[:300].replace('\n', ' | '))
         ok('no JS errors', not errs, str(errs[:3]))
         await b.close()

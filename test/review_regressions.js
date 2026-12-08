@@ -24,7 +24,7 @@ for (const m of ["I don't feel like running today","I'd rather not run today","S
 { const s=call(); const r=FE.coachReply(s,"My call was moved to Thursday",T); const a=flat(top(r)); chk('#7 call moved', a.some(x=>x.from==='2026-12-10'&&x.patch.status==='call') && a.some(x=>x.from===T&&x.patch.status!=='call'), JSON.stringify(a)); }
 // #8
 { let s=base(); s.stageOverrides=[{date:'2027-01-20',stage:9}]; s.sessions.x={id:'x',date:'2027-01-27',type:'run',status:'completed',rpe:5,hip:{before:0,during:0,after:0,flags:[]},run:{stage:9,mode:'5k',finished:true}};
-  const w=FE.generate(s,'run',{date:'2027-01-31',minutes:60,location:'gym'}); chk('#8 race day 5K not downgraded', w.items.some(i=>i.mode==='5k'), w.title); }
+  const w=FE.generate(s,'run',{date:'2027-01-30',minutes:60,location:'gym'}); chk('#8 race day 5K not downgraded', w.items.some(i=>i.mode==='5k'), w.title); }
 // #9
 { const r=FE.coachReply(base(),"My hip pain is 0/10 today, want to run",T); chk('#9 hip 0/10 allows run', runs(r), r.text.slice(0,80)); }
 { const r=FE.coachReply(base(),"My hip feels better, can I run?",T); chk('#9 hip better allows run', runs(r)); }

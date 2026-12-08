@@ -208,9 +208,9 @@ t('v2: natural-language logging', () => {
   const r2 = FE.coachReply(S0, 'I did a 30 min bike on Saturday', '2026-12-08'); assert.equal(r2.actions[0].act.mod, 'bike'); assert.equal(r2.actions[0].act.date, '2026-12-05');
 });
 t('v2: 5K is available at any stage and never jumps jogging volume', () => {
-  const w = FE.generate(S0, 'run', { date: '2027-01-31', minutes: 60, location: 'gym' });
+  const w = FE.generate(S0, 'run', { date: '2027-01-30', minutes: 60, location: 'gym' });
   assert.ok(/5K run\/walk/.test(w.title)); const iv = w.items.find(i => i.mode === '5k'); assert.ok(iv.event); assert.ok(/8 jogs/.test(iv.label), iv.label);
-  const s = add(S0, Object.assign(runS('2027-01-31', 1), { run: { stage: 1, mode: '5k', event: true, finished: false } }));
+  const s = add(S0, Object.assign(runS('2027-01-30', 1), { run: { stage: 1, mode: '5k', event: true, finished: false } }));
   const ev = FE.evalStage(s, '2027-02-01'); assert.equal(ev.log.slice(-1)[0].outcome, 'hold', 'unfinished event 5K does not regress');
 });
 t('v2: goal outlook is computed and explained', () => {
